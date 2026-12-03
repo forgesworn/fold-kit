@@ -23,6 +23,8 @@ vectors (see EXTRACTION.md). Framework-free: owns no storage, UI, relay
 defaults or identity keys, and no relay I/O of its own - callers inject a
 transport.
 
+**Needs:** Node.js 22.13+ or a browser. Nostr keys supplied by the caller and a caller-injected relay transport; the library does no relay I/O. No money, no account.
+
 **Status:** See `package.json` for this checkout's version. Published on npm as
 `@forgesworn/fold-kit`, but `main` can run ahead of the npm `latest` release, so
 compare `npm view @forgesworn/fold-kit version` with this repository's

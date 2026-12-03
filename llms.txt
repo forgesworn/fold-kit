@@ -4,6 +4,8 @@ Node rooms (0.17): `signNodeRoom`, `readNodeRoom`, `readNodeTurnPorts`, `encodeN
 
 > Circle primitives for private Nostr groups nobody operates: a room key per epoch, sealed to each device that stays; link invitations as capabilities; member removal by rekey; device credentials so a person approves a device once and it signs from then on. Extracted from KithMoot, byte-identical on the wire. Framework-free: owns no storage, UI, relay defaults or identity keys, and does no relay I/O of its own.
 
+Needs: Node.js 22.13+ or a browser. Nostr keys supplied by the caller and a caller-injected relay transport; the library does no relay I/O. No money, no account.
+
 ESM-only, Node.js 22.13+. Five entry points: `@forgesworn/fold-kit` (circle primitives), `@forgesworn/fold-kit/lane` (relay lane classification only), `@forgesworn/fold-kit/mls-admission` (opt-in v4 evidence codec), and `@forgesworn/fold-kit/persistent-invitation-evidence` (bounded stored invitation observation and independent revalidation), and `@forgesworn/fold-kit/node-room` (opt-in node admission and closure evidence).
 
 ## ForgeSworn ecosystem
