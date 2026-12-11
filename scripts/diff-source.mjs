@@ -795,6 +795,15 @@ const OWNER_APPROVED_INVITATION_CHANGES = {
   ],
 }
 
+/** Reverse the Tor-only link policy before comparing the older link changes. */
+const TOR_LINK_CHANGES = [
+  ["import type { RoomPolicy } from './types.js'\nimport { assertNetworkHintBounds, MAX_RELAY_HINTS, safeIceUrls, safeRelayUrls } from './network-hints.js'\nimport { assertTorRoomTransport, normaliseTorRelayUrl } from './tor-relays.js'\n\n", "import type { RoomPolicy } from './types.js'\nimport { assertNetworkHintBounds, safeIceUrls, safeRelayUrls } from './network-hints.js'\n\n", 1],
+  ["\n/** Tor links use the ordinary envelope with an explicitly selected onion route. */\nexport interface RoomLinkOptions { profile?: 'direct' | 'tor' }\n\nfunction linkHints(relays: unknown, ice: unknown, options?: RoomLinkOptions): Pick<RoomLink, 'relays' | 'iceUrls'> {\n  assertNetworkHintBounds(relays, ice)\n  if (options?.profile !== 'tor') return { relays: safeRelayUrls(relays), iceUrls: safeIceUrls(ice) }\n  if (!Array.isArray(relays) || relays.some(url => typeof url !== 'string')) throw new Error('Tor-only room relay hints are invalid')\n  if (ice !== undefined && (!Array.isArray(ice) || ice.length !== 0)) {\n    throw new Error('Tor-only mode disables direct media, STUN and TURN')\n  }\n  return { relays: assertTorRoomTransport(relays, []), iceUrls: [] }\n}\n\nfunction hasOnlyOnionRelays(relays: unknown): boolean {\n  return Array.isArray(relays) && relays.length > 0 && relays.length <= MAX_RELAY_HINTS &&\n    relays.every(relay => {\n      if (typeof relay !== 'string') return false\n      try { return Boolean(normaliseTorRelayUrl(relay)) } catch { return false }\n    })\n}\n\n/**\n", "\n/**\n", 1],
+  [" */\nexport function parseRoomLink(url: string, options?: RoomLinkOptions): RoomLink {\n  const hash = new URL(url).hash.slice(1)\n", " */\nexport function parseRoomLink(url: string): RoomLink {\n  const hash = new URL(url).hash.slice(1)\n", 1],
+  ["  }\n  if (options?.profile !== 'tor' && hasOnlyOnionRelays(payload.r)) {\n    throw new Error('Open this invitation in a Tor-only room.')\n  }\n  const link: RoomLink = linkHints(payload.r, payload.i, options)\n  const policy = parseRoomPolicy(payload.a)\n", "  }\n  assertNetworkHintBounds(payload.r, payload.i)\n\n  const link: RoomLink = {\n    relays: safeRelayUrls(payload.r),\n    iceUrls: safeIceUrls(payload.i),\n  }\n  const policy = parseRoomPolicy(payload.a)\n", 1],
+  ["/** Write a room link, in the same envelope the app writes. */\nexport function encodeRoomLink(base: string, link: RoomLink, options?: RoomLinkOptions): string {\n  const { relays, iceUrls } = linkHints(link.relays, link.iceUrls, options)\n  const authority = link.invitation ? writtenLinkAuthority(link.invitation) : undefined\n", "/** Write a room link, in the same envelope the app writes. */\nexport function encodeRoomLink(base: string, link: RoomLink): string {\n  assertNetworkHintBounds(link.relays, link.iceUrls)\n  const relays = safeRelayUrls(link.relays)\n  const iceUrls = safeIceUrls(link.iceUrls)\n  const authority = link.invitation ? writtenLinkAuthority(link.invitation) : undefined\n", 1],
+]
+
 function checkWholeFileWithDeclaredChanges(kitPath, changes, importRewrites) {
   let text = readKit(kitPath)
   if (kitPath === 'src/epoch.ts') {
@@ -830,7 +839,7 @@ function checkWholeFileWithDeclaredChanges(kitPath, changes, importRewrites) {
 for (const f of ['invitation.ts', 'persistent-invitation.ts', 'epoch.ts']) {
   checkWholeFileWithDeclaredChanges(`src/${f}`, [...(OWNER_APPROVED_INVITATION_CHANGES[`src/${f}`] ?? []), ...(LINK_AUTHORITY_CHANGES[`src/${f}`] ?? []), ...(EVIDENCE_CARRIER_CHANGES[`src/${f}`] ?? []), ...(STORAGE_CHANGES[`src/${f}`] ?? []), ...(HOST_ONE_TIME_SENDER_CHANGES[`src/${f}`] ?? []), ...(ONE_TIME_SENDER_CHANGES[`src/${f}`] ?? []), ...(INVITATION_RETRY_CHANGES[`src/${f}`] ?? []), ...(QUIET_REPLY_CHANGES[`src/${f}`] ?? []), ...(INVITATION_DECLINE_CHANGES[`src/${f}`] ?? []), ...(INVITATION_ACCOUNT_CHANGES[`src/${f}`] ?? []), ...(GRANT_PUBLICATION_CHANGES[`src/${f}`] ?? []), ...(DESTRUCT_CHANGES[`src/${f}`] ?? []), ...(SCHEDULE_CHANGES[`src/${f}`] ?? []), ...(SEAL_CHANGES[`src/${f}`] ?? []), ...(KNOWN_MEMBERS_CHANGES[`src/${f}`] ?? []), ...(MEMBER_EPOCH_CHANGES[`src/${f}`] ?? []), ...(ROOM_RELAY_CHANGES[`src/${f}`] ?? []), ...CONFERENCE_CHANGES[`src/${f}`]], [["from './transport.js'", "from './relay-pool.js'"]])
 }
-checkWholeFileWithDeclaredChanges('src/link.ts', [...OWNER_APPROVED_INVITATION_CHANGES['src/link.ts'], ...LINK_AUTHORITY_CHANGES['src/link.ts']], [])
+checkWholeFileWithDeclaredChanges('src/link.ts', [...TOR_LINK_CHANGES, ...OWNER_APPROVED_INVITATION_CHANGES['src/link.ts'], ...LINK_AUTHORITY_CHANGES['src/link.ts']], [])
 checkWholeFile('test/sim-relay.ts', 'test/sim-relay.ts', [["from '../src/transport.js'", "from '../src/relay-pool.js'"]])
 
 // --- Subsetted / extracted modules: exact reconstruction ---
