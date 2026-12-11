@@ -5,7 +5,8 @@ import { roomInvitation } from './invitation.js'
 import { sanitiseDisplayName } from './display-name.js'
 import type { RoomInvitation } from './invitation.js'
 import type { RoomPolicy } from './types.js'
-import { assertNetworkHintBounds, safeIceUrls, safeRelayUrls } from './network-hints.js'
+import { assertNetworkHintBounds, MAX_RELAY_HINTS, safeIceUrls, safeRelayUrls } from './network-hints.js'
+import { assertTorRoomTransport, normaliseTorRelayUrl } from './tor-relays.js'
 
 export { safeIceUrls, safeRelayUrls } from './network-hints.js'
 
@@ -69,13 +70,34 @@ interface RoomLinkPayload {
   n?: unknown
 }
 
+/** Tor links use the ordinary envelope with an explicitly selected onion route. */
+export interface RoomLinkOptions { profile?: 'direct' | 'tor' }
+
+function linkHints(relays: unknown, ice: unknown, options?: RoomLinkOptions): Pick<RoomLink, 'relays' | 'iceUrls'> {
+  assertNetworkHintBounds(relays, ice)
+  if (options?.profile !== 'tor') return { relays: safeRelayUrls(relays), iceUrls: safeIceUrls(ice) }
+  if (!Array.isArray(relays) || relays.some(url => typeof url !== 'string')) throw new Error('Tor-only room relay hints are invalid')
+  if (ice !== undefined && (!Array.isArray(ice) || ice.length !== 0)) {
+    throw new Error('Tor-only mode disables direct media, STUN and TURN')
+  }
+  return { relays: assertTorRoomTransport(relays, []), iceUrls: [] }
+}
+
+function hasOnlyOnionRelays(relays: unknown): boolean {
+  return Array.isArray(relays) && relays.length > 0 && relays.length <= MAX_RELAY_HINTS &&
+    relays.every(relay => {
+      if (typeof relay !== 'string') return false
+      try { return Boolean(normaliseTorRelayUrl(relay)) } catch { return false }
+    })
+}
+
 /**
  * Read a room link. Throws on a link that does not parse, and on one that
  * carries an admission rule it cannot read - a dropped rule is an open
  * room, and failing open is the mistake carrying the rule was meant to
  * prevent.
  */
-export function parseRoomLink(url: string): RoomLink {
+export function parseRoomLink(url: string, options?: RoomLinkOptions): RoomLink {
   const hash = new URL(url).hash.slice(1)
   if (!hash) throw new Error('join URL has no fragment')
   if (hash.length > MAX_ROOM_LINK_FRAGMENT_LENGTH) throw new Error('join URL fragment is too large')
@@ -93,12 +115,10 @@ export function parseRoomLink(url: string): RoomLink {
       payload.s !== undefined || payload.o !== undefined || payload.c !== undefined)) {
     throw new Error('join URL carries a malformed owner-approved invitation')
   }
-  assertNetworkHintBounds(payload.r, payload.i)
-
-  const link: RoomLink = {
-    relays: safeRelayUrls(payload.r),
-    iceUrls: safeIceUrls(payload.i),
+  if (options?.profile !== 'tor' && hasOnlyOnionRelays(payload.r)) {
+    throw new Error('Open this invitation in a Tor-only room.')
   }
+  const link: RoomLink = linkHints(payload.r, payload.i, options)
   const policy = parseRoomPolicy(payload.a)
   if (policy) link.policy = policy
   // Sanitised on the way in like a display name, because a link is text a
@@ -142,10 +162,8 @@ export function parseRoomLink(url: string): RoomLink {
 }
 
 /** Write a room link, in the same envelope the app writes. */
-export function encodeRoomLink(base: string, link: RoomLink): string {
-  assertNetworkHintBounds(link.relays, link.iceUrls)
-  const relays = safeRelayUrls(link.relays)
-  const iceUrls = safeIceUrls(link.iceUrls)
+export function encodeRoomLink(base: string, link: RoomLink, options?: RoomLinkOptions): string {
+  const { relays, iceUrls } = linkHints(link.relays, link.iceUrls, options)
   const authority = link.invitation ? writtenLinkAuthority(link.invitation) : undefined
   const ownerApprovedRoom = link.invitation?.ownerApprovedRoom
   if (ownerApprovedRoom !== undefined && (!HEX64.test(ownerApprovedRoom) || link.invitation?.authority !== undefined ||

@@ -6,8 +6,30 @@ import { createRoomInvitation, invitationAuthority } from './invitation.js'
 import { encodeJoinUrl } from './room.js'
 
 const BASE = 'https://example.test/j/'
+const ONION_RELAY = 'ws://aebagbafaydqqcikbmga2dqpcaireeyuculbogazdinryhi6d4qcmeqd.onion/relay'
 
 describe('room links', () => {
+  it('round-trips an onion invitation in the Tor profile and refuses it in the ordinary profile', () => {
+    const { invitation } = createRoomInvitation(true)
+    const tor = { profile: 'tor' } as const
+    const url = encodeRoomLink(BASE, { invitation, relays: [ONION_RELAY], iceUrls: [] }, tor)
+    expect(parseRoomLink(url, tor)).toEqual({ invitation, relays: [ONION_RELAY], iceUrls: [] })
+    expect(() => parseRoomLink(url)).toThrow(/Tor-only room/)
+  })
+
+  it('reads the Android onion invitation shape and rejects clearnet and direct media hints', () => {
+    const { invitation } = createRoomInvitation(true)
+    const tor = { profile: 'tor' } as const
+    const link = (r: unknown, i?: unknown) => BASE + '#' + base64urlnopad.encode(new TextEncoder().encode(JSON.stringify({
+      v: 3, j: base64urlnopad.encode(invitation.bearer), h: invitation.inviter, r, i,
+    })))
+    expect(parseRoomLink(link([ONION_RELAY]), tor).relays).toEqual([ONION_RELAY])
+    expect(() => parseRoomLink(link([ONION_RELAY, 'wss://public.example']), tor)).toThrow(/onion/)
+    expect(() => parseRoomLink(link([ONION_RELAY], ['garbage']), tor)).toThrow(/STUN and TURN/)
+    expect(() => parseRoomLink(link([ONION_RELAY, ONION_RELAY]), tor)).toThrow(/already/)
+    expect(() => parseRoomLink(link([]), tor)).toThrow(/at least one onion relay/)
+  })
+
   it('keeps owner approval when a rotated room invitation is copied', () => {
     const { invitation } = createRoomInvitation()
     const approved = { ...invitation, ownerApprovedRoom: '34'.repeat(32) }
