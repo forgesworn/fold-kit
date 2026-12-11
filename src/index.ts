@@ -151,7 +151,8 @@ export {
   parseRoomLink,
   encodeRoomLink,
 } from './link.js'
-export type { RoomLink } from './link.js'
+export type { RoomLink, RoomLinkOptions } from './link.js'
+export { assertTorRoomTransport, assertV3OnionHostname, normaliseTorRelayUrl } from './tor-relays.js'
 
 export {
   EPOCH_ID_INFO,

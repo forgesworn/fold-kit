@@ -39,9 +39,9 @@ if (!existsSync(distIndex) || !existsSync(distLane) || !existsSync(distMls) || !
 // over-limit check, add 0.6 KiB / 0.3 KiB gzip to evidence: measured at
 // 17.0 KiB / 6.3 KiB gzip.
 const BUDGETS_KB = {
-  // Version 8 adds the owner-approved grant and link codecs. Measured
-  // together with the existing exports at 78.7 KB and 23.9 KB gzip.
-  index: { minified: 79, gzip: 24 },
+  // Explicit Tor link parsing and v3 onion relay validation add no dependency.
+  // With the existing exports, index measures 80.9 KiB / 24.5 KiB gzip.
+  index: { minified: 81.3, gzip: 24.8 },
   lane: { minified: 1.2, gzip: 0.7 },
   // Separate opt-in v4 codec measured at 12.8 KiB / 5.1 KiB gzip.
   // Existing index/lane budgets stay unchanged.
