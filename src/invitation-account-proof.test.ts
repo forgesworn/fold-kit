@@ -16,14 +16,14 @@ describe('invitation account proof', () => {
   it('keeps a legacy claimed account unverified', () => {
     const host = createRoomInvitation(), requesterSk = generateSecretKey(), participant = getPublicKey(generateSecretKey())
     const event = encodeInvitationRequest({ invitation: host.invitation, requesterSk, participant, now: NOW })
-    expect(decodeInvitationRequest(event, { invitation: host.invitation, now: NOW })).toEqual({ device: getPublicKey(requesterSk), request: event.id, participant })
+    expect(decodeInvitationRequest(event, { invitation: host.invitation, now: NOW })).toEqual({ device: getPublicKey(requesterSk), request: event.id, createdAt: NOW, participant })
   })
 
   it('proves an account for exactly its invitation, ephemeral device and request time', async () => {
     const host = createRoomInvitation(), requesterSk = generateSecretKey(), identity = localIdentity(generateSecretKey())
     const accountProof = await encodeInvitationAccountProof({ invitation: host.invitation, device: getPublicKey(requesterSk), identity, now: NOW })
     const event = encodeInvitationRequest({ invitation: host.invitation, requesterSk, participant: identity.pubkey, accountProof, now: NOW })
-    expect(decodeInvitationRequest(event, { invitation: host.invitation, now: NOW })).toEqual({ device: getPublicKey(requesterSk), request: event.id, participant: identity.pubkey, verifiedParticipant: identity.pubkey })
+    expect(decodeInvitationRequest(event, { invitation: host.invitation, now: NOW })).toEqual({ device: getPublicKey(requesterSk), request: event.id, createdAt: NOW, participant: identity.pubkey, verifiedParticipant: identity.pubkey })
     expect(event.tags.flat()).not.toContain(identity.pubkey)
     expect(event.content).not.toContain(identity.pubkey)
     expect(event.content).not.toContain(accountProof.sig)

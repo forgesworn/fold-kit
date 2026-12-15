@@ -304,8 +304,9 @@ describe('invitation envelope', () => {
     expect(plain(event)).toEqual(v.output.event)
     const decodeInvitation = invitationOf(v.expected.decode.invitation)
     const result = decodeInvitationRequest(event, { invitation: decodeInvitation, now: v.expected.decode.now })
-    expect(result).toEqual(v.expected.result)
-    expect(result).toEqual({ device: getPublicKey(hexToBytes(v.input.requesterSkHex)), request: event.id, name: v.input.name, participant: v.input.participant })
+    // The vector predates `createdAt`, which the decoder adds from the event.
+    expect(result).toEqual({ ...v.expected.result, createdAt: event.created_at })
+    expect(result).toEqual({ device: getPublicKey(hexToBytes(v.input.requesterSkHex)), request: event.id, createdAt: v.input.createdAt, name: v.input.name, participant: v.input.participant })
   })
 
   it('request-stale-refused: the real decoder refuses it outside the 90-second window', () => {

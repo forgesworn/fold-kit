@@ -30,7 +30,7 @@ describe('invitation account known answers', () => {
   for (const fixture of vector.cases) it(`decodes ${fixture.name} without granting authority to a claim`, () => {
     expect(verifyEvent(fixture.event)).toBe(true)
     const decoded = decodeInvitationRequest(fixture.event, { invitation, now: input.now })
-    expect(decoded).toEqual({ device: input.device, request: fixture.event.id, participant: input.participant, ...(fixture.verifiedParticipant ? { verifiedParticipant: fixture.verifiedParticipant } : {}) })
+    expect(decoded).toEqual({ device: input.device, request: fixture.event.id, createdAt: fixture.event.created_at, participant: input.participant, ...(fixture.verifiedParticipant ? { verifiedParticipant: fixture.verifiedParticipant } : {}) })
     expect(decodeInvitationRequest(fixture.event, { invitation, now: input.now + 91 })).toBeNull()
     expect(decodeInvitationRequest(fixture.event, { invitation: roomInvitation(new Uint8Array(32).fill(7), input.inviter), now: input.now })).toBeNull()
     const key = hkdf(sha256, invitation.bearer, undefined, 'kithmoot/v2/invitation-request-key', 32)

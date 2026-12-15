@@ -575,6 +575,17 @@ and key delivery use the version 8 exchange. Clients earlier than version 8
 refuse the link. `OWNER_APPROVED_INVITATION_CHANGES` reverses this extension
 before checking the earlier sources.
 
+A keeper that runs the room's epoch desk adds two optional fields to that
+body, after `rotatedAt`. `desk: "authority"` says the inviter answers epoch
+requests, so a member catches up from it alone. `passed` lists the room's
+earlier epochs as `{epoch, secret, leftAt}`, oldest first, with `secret` in
+base64url. Each is after epoch 0 and before the granted epoch, listed once,
+and left between `rotatedAt` and the grant's `created_at`, within the history
+window. There are at most 16. A grant without them is byte for byte as before,
+and readers that predate them ignore them. The decoded request also gains
+`createdAt`, its event's `created_at`. `OWNER_APPROVED_DESK_CHANGES` reverses
+this before `OWNER_APPROVED_INVITATION_CHANGES`.
+
 ## Quiet automatic replies: declared additions to `epoch.ts` and `invitation.ts`
 
 Unreleased. The authority desk waits a random time before every answer and

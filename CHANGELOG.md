@@ -7,6 +7,17 @@ the one place its behaviour has deliberately diverged.
 
 ## Unreleased
 
+- Owner-approved grants may name the keeper's epoch desk (`desk: 'authority'`)
+  and carry the room's earlier epochs (`passed`) on `OwnerApprovedRoomEpoch`.
+  Both are optional. A grant without them is unchanged, and older readers
+  ignore them. The decoder refuses a grant whose `passed` holds epoch 0, more
+  than 16 epochs, a duplicate, an epoch at or after the granted one, or a
+  `leftAt` outside `rotatedAt` to the grant or the history window. The encoder
+  drops epochs the window no longer covers and throws on the rest.
+- `InvitationRequest.createdAt` is the request event's `created_at`.
+- `vectors/owner-approved-invitation-vectors.json` gains a `keeperDesk`
+  group, and the file now ships in the package.
+
 - Add version 7 short node-room links: the same signed descriptor in compact
   binary, about 260 to 300 characters for a plain room. `parseNodeRoomLink`
   reads both versions; `longNodeRoomLink` restores the version 6 form for
