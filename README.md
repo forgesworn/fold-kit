@@ -363,6 +363,8 @@ decision completes, so approval cannot extend an expired request's authority.
   `encodeMemberEpochRequest`, `decodeMemberEpochRequest`,
   `encodeMemberEpochGrant`, `decodeMemberEpochGrant`, `readRekeyEvidence`,
   `deriveMemberEpochRequestKey`. Vectors: `vectors/member-epoch-vectors.json`
+- `hostRoomEpoch({ requireKnown: true })` applies that gate from the start,
+  removal or not, for a room whose epoch-0 key went further than its members.
 - The known-members gate (#207, `docs/member-epoch-catch-up.md`): once a
   room has removed anybody, both desks grant only to participants the room
   knows (`known`), and send anybody else to approval (`onUnknown`; the

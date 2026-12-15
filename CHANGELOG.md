@@ -15,6 +15,9 @@ the one place its behaviour has deliberately diverged.
   `leftAt` outside `rotatedAt` to the grant or the history window. The encoder
   drops epochs the window no longer covers and throws on the rest.
 - `InvitationRequest.createdAt` is the request event's `created_at`.
+- `hostRoomEpoch({ requireKnown: true })` consults `known` on every request,
+  not only after a removal. It is for a room that changed to asking first after
+  a link that carried its epoch-0 key. There, holding that key proves nothing.
 - `vectors/owner-approved-invitation-vectors.json` gains a `keeperDesk`
   group, and the file now ships in the package.
 
