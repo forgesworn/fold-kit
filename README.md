@@ -247,6 +247,19 @@ decision completes, so approval cannot extend an expired request's authority.
   delivers the current epoch to the requesting device and carries the original
   secret for room identity and history.
 
+  A keeper that runs the room's epoch desk can add two optional fields to
+  `approvedEpoch`. `desk: 'authority'` tells the joiner that the inviter
+  answers epoch requests, so a member that misses a rekey asks it and nobody
+  else. `passed` hands over the room's earlier epochs, so a newcomer reads the
+  same history as a member who stayed. Each passed epoch comes after epoch 0
+  and before the granted one, is listed once, and was left between `rotatedAt`
+  and the grant, within `HISTORY_WINDOW_SECONDS`. A grant holds at most
+  `MAX_HISTORY_EPOCHS`. The encoder drops epochs the window no longer covers
+  and throws on any other breach. The decoder refuses a grant that breaks a
+  rule. Readers that predate these fields ignore them. `InvitationRequest.createdAt`
+  is the request event's own `created_at`, so `admit` knows how long it has
+  before the 90-second window closes.
+
   An application must persist the verified owner and rotation state for each
   room membership before using the new epoch, and reject new traffic under the
   legacy key after migration. Keep automatic legacy epoch recovery disabled for

@@ -21,7 +21,10 @@ Version 8 room links name the original room and pin its owner. Use
 with explicit `admit` and `approvedEpoch` for the owner's response. The
 grant is device-bound and supplies the current epoch. The app persists the
 verified owner and key rotation and prevents legacy-key recovery of future
-traffic. See the README and `vectors/owner-approved-invitation-vectors.json`.
+traffic. A keeper's grant may also carry `desk: 'authority'` (catch up from
+the inviter only) and `passed` (earlier epochs in the history window), and
+`InvitationRequest.createdAt` gives `admit` the request's own time. See the
+README and `vectors/owner-approved-invitation-vectors.json`.
 
 ## Install
 
