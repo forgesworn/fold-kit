@@ -11,7 +11,7 @@ import type { RelayTransport } from './transport.js'
 import { verifyEventUncached } from './verify.js'
 import { withExpiration } from './expiration.js'
 import { deriveRoom } from './room.js'
-import { MAX_EPOCH, type RoomEpoch } from './epoch.js'
+import { HISTORY_WINDOW_SECONDS, MAX_EPOCH, MAX_HISTORY_EPOCHS, type LeftEpoch, type RoomEpoch } from './epoch.js'
 import type { ParticipantIdentity } from './identity.js'
 import { decodeInvitationDecline, InvitationDeclinedError } from './invitation-decline.js'
 import { DEFAULT_REPLY_DELAY_MS, defaultReplySchedule, replyDelay, type ReplyDelayRange, type ReplySchedule } from './quiet-reply.js'
@@ -116,6 +116,17 @@ export interface RoomAdmission {
 export interface OwnerApprovedRoomEpoch extends RoomEpoch {
   /** When the room left the legacy key, for readers retaining old history. */
   rotatedAt: number
+  /** The inviter answers epoch requests for this room: a member that misses
+   *  a rekey may ask it, and only it, to catch up. Absent, the grant says
+   *  nothing about a desk, as every grant did before. */
+  desk?: 'authority'
+  /** The room's earlier epochs a member still reads, oldest first: each
+   *  after epoch 0 and before `epoch`, listed once, at most
+   *  `MAX_HISTORY_EPOCHS`, and left between `rotatedAt` and the grant and
+   *  within `HISTORY_WINDOW_SECONDS` of it. Writing a grant drops those the
+   *  window no longer covers; reading one refuses a grant that carries one.
+   *  Absent when there are none. */
+  passed?: LeftEpoch[]
 }
 
 export interface OwnerApprovedRoomAdmission {
@@ -237,6 +248,10 @@ function accountProofMatches(raw: unknown, opts: { invitation: RoomInvitation; d
 export interface InvitationRequest {
   device: string
   request: string
+  /** The signed request event's `created_at`. A grant must go out within
+   *  90 seconds of it, so a host that asks somebody knows how long it has.
+   *  `decodeInvitationRequest` always sets it. */
+  createdAt?: number
   name?: string
   participant?: string
   /** Present only after fresh signature verification of an account proof
@@ -295,7 +310,7 @@ export function decodeInvitationRequest(
     ) as Partial<InvitationRequestBody>
     if (body.v !== 1 || typeof body.device !== 'string') return null
     if (!hexEquals(body.device, event.pubkey)) return null
-    const decoded: InvitationRequest = { device: requirePubkey(body.device), request: event.id }
+    const decoded: InvitationRequest = { device: requirePubkey(body.device), request: event.id, createdAt: event.created_at }
     // Optional, and dropped rather than refused when malformed: a host
     // that cannot read the name can still let the device in.
     if (typeof body.name === 'string') {
@@ -413,6 +428,18 @@ interface OwnerApprovedGrantBody {
   epoch: number
   epochSecret: string
   rotatedAt: number
+  /** Only when the grant names the desk. See `OwnerApprovedRoomEpoch.desk`. */
+  desk?: 'authority'
+  /** Oldest first, and only when there are any. */
+  passed?: ApprovedPassedEpochBody[]
+}
+
+/** A passed epoch as an owner-approved grant carries it. */
+interface ApprovedPassedEpochBody {
+  epoch: number
+  /** base64url, like `epochSecret`. */
+  secret: string
+  leftAt: number
 }
 
 export interface EncodeInvitationGrantOptions {
@@ -439,6 +466,35 @@ function validApprovedEpoch(epoch: OwnerApprovedRoomEpoch, original: Uint8Array,
     epoch.secret.length === 32 && !hexEquals(bytesToHex(epoch.secret), bytesToHex(original))
 }
 
+/** Why these passed epochs cannot ride in a grant made at `at` beside
+ *  `epoch`, or undefined when they can. See `OwnerApprovedRoomEpoch.passed`. */
+function approvedPassedProblem(passed: readonly LeftEpoch[], epoch: OwnerApprovedRoomEpoch, at: number): string | undefined {
+  if (passed.length > MAX_HISTORY_EPOCHS) return `a grant carries at most ${MAX_HISTORY_EPOCHS} passed epochs`
+  const seen = new Set<number>()
+  for (const e of passed) {
+    if (!Number.isSafeInteger(e.epoch) || e.epoch < 1 || e.epoch >= epoch.epoch) return 'a passed epoch comes after epoch 0 and before the one granted'
+    if (seen.has(e.epoch)) return 'a passed epoch is listed once'
+    seen.add(e.epoch)
+    if (!(e.secret instanceof Uint8Array) || e.secret.length !== 32) return 'a passed epoch secret must be 32 bytes'
+    if (!Number.isSafeInteger(e.leftAt) || e.leftAt < epoch.rotatedAt || e.leftAt > at) return 'a passed epoch was left between rotatedAt and the grant'
+    if (e.leftAt < at - HISTORY_WINDOW_SECONDS) return 'a passed epoch is outside the history window'
+  }
+  return undefined
+}
+
+/** A grant's passed epochs in the form the encoder writes, or null. */
+function readApprovedPassed(raw: unknown): LeftEpoch[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_HISTORY_EPOCHS) return null
+  const out: LeftEpoch[] = []
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null) return null
+    const { epoch, secret, leftAt } = entry as Partial<ApprovedPassedEpochBody>
+    if (typeof epoch !== 'number' || typeof secret !== 'string' || typeof leftAt !== 'number') return null
+    out.push({ epoch, secret: base64urlnopad.decode(secret), leftAt })
+  }
+  return out.sort((a, b) => a.epoch - b.epoch)
+}
+
 /** Encrypt a room secret only to the requester and authenticate its signer
  * through the room-bound chain rooted at the inviter pinned in the link. */
 export function encodeInvitationGrant(opts: EncodeInvitationGrantOptions): Event {
@@ -462,9 +518,22 @@ export function encodeInvitationGrant(opts: EncodeInvitationGrantOptions): Event
       throw new Error('owner-approved admission requires the root and a fresh epoch')
     }
     if (!hexEquals(opts.invitation.ownerApprovedRoom, roomId)) throw new Error('owner-approved invitation names another room')
+    const desk = current.desk
+    if (desk !== undefined && desk !== 'authority') throw new Error('the only desk an owner-approved grant names is the authority')
+    if (current.passed !== undefined && !Array.isArray(current.passed)) throw new Error('passed epochs must be a list')
+    // A host holds its epochs while time moves on. One the window no longer
+    // covers is dropped rather than refused: a serving host that throws here
+    // stops answering for good.
+    const passed = (current.passed ?? [])
+      .filter((e) => !(Number.isSafeInteger(e.leftAt) && e.leftAt < opts.now - HISTORY_WINDOW_SECONDS))
+      .sort((a, b) => a.epoch - b.epoch)
+    const problem = approvedPassedProblem(passed, current, opts.now)
+    if (problem) throw new Error(problem)
     body = {
       v: 3, request, secret, epoch: current.epoch,
       epochSecret: base64urlnopad.encode(current.secret), rotatedAt: current.rotatedAt,
+      ...(desk ? { desk } : {}),
+      ...(passed.length > 0 ? { passed: passed.map((e) => ({ epoch: e.epoch, secret: base64urlnopad.encode(e.secret), leftAt: e.leftAt })) } : {}),
     }
   } else {
     if (opts.approvedEpoch) throw new Error('a fresh epoch requires an owner-approved invitation')
@@ -568,8 +637,16 @@ export function decodeOwnerApprovedRoomAdmissionGrant(
     if (body.v !== 3 || !hexEquals(deriveRoom(secret).roomId, room) ||
         body.delegation !== undefined || typeof body.epoch !== 'number' ||
         typeof body.epochSecret !== 'string' || typeof body.rotatedAt !== 'number') return null
-    const epoch = { epoch: body.epoch, secret: base64urlnopad.decode(body.epochSecret), rotatedAt: body.rotatedAt }
-    return validApprovedEpoch(epoch, secret, event.created_at) ? { secret, epoch } : null
+    const epoch: OwnerApprovedRoomEpoch = { epoch: body.epoch, secret: base64urlnopad.decode(body.epochSecret), rotatedAt: body.rotatedAt }
+    if (!validApprovedEpoch(epoch, secret, event.created_at)) return null
+    // A desk this reader does not know is no desk it can use, as before.
+    if (body.desk === 'authority') epoch.desk = 'authority'
+    if (body.passed !== undefined) {
+      const passed = readApprovedPassed(body.passed)
+      if (passed === null || approvedPassedProblem(passed, epoch, event.created_at)) return null
+      if (passed.length > 0) epoch.passed = passed
+    }
+    return { secret, epoch }
   } catch {
     return null
   }

@@ -889,6 +889,12 @@ export interface HostRoomEpochOptions {
    * it, after a removal, nobody is known. Asked on every request.
    */
   known?: (participant: string) => boolean
+  /**
+   * Consult `known` on every request, removal or not. For a room whose epoch-0
+   * key went further than its members, such as one that changed to asking
+   * first after a link that carried the key: holding that key proves nothing.
+   */
+  requireKnown?: boolean
   /** The participants to tell a granted device about, so its own member
    *  desk knows them too. Asked on every grant. */
   members?: () => readonly string[]
@@ -1068,7 +1074,7 @@ export function hostRoomEpoch(opts: HostRoomEpochOptions): { close(): void } {
         let refused: EpochRefusal | undefined
         if (opts.closed?.()) refused = 'closed'
         else if (opts.removed().has(request.participant)) refused = 'removed'
-        else if (opts.removed().size > 0 && !opts.known?.(request.participant)) refused = 'unknown'
+        else if ((opts.requireKnown || opts.removed().size > 0) && !opts.known?.(request.participant)) refused = 'unknown'
         if (refused === 'unknown') {
           if (waiting.has(request.request)) return
           waiting.add(request.request)

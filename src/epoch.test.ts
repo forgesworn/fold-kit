@@ -467,6 +467,21 @@ describe('the known-members gate (#207)', () => {
     handle.close()
   })
 
+  it('with `requireKnown`, a holder of the room key the room never let in gets no epoch, though nobody was removed', async () => {
+    const relay = new SimRelay()
+    const handle = desk(relay, { removed: () => new Set(), requireKnown: true })
+    await expect(ask(relay, localIdentity(generateSecretKey()))).rejects.toMatchObject({ refused: 'unknown' })
+    expect((await ask(relay, member)).epoch).toEqual(epoch)
+    handle.close()
+  })
+
+  it('with `requireKnown` and no `known`, nobody is let through', async () => {
+    const relay = new SimRelay()
+    const handle = desk(relay, { removed: () => new Set(), requireKnown: true, known: undefined })
+    await expect(ask(relay, member)).rejects.toMatchObject({ refused: 'unknown' })
+    handle.close()
+  })
+
   it('after a removal, a desk with no `known` lets nobody through', async () => {
     const relay = new SimRelay()
     const handle = desk(relay, { known: undefined })

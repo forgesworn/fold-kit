@@ -53,7 +53,8 @@
     "EXTRACTION.md",
     "CHANGELOG.md",
     "vectors/node-room-vectors.json",
-    "vectors/node-migration-vectors.json"
+    "vectors/node-migration-vectors.json",
+    "vectors/owner-approved-invitation-vectors.json"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -78,7 +79,8 @@
     "generate-invitation-decline": "node scripts/generate-invitation-decline.mjs",
     "generate-mls-admission": "node scripts/generate-mls-admission.mjs",
     "generate-node-room": "node scripts/generate-node-room.mjs",
-    "generate-node-migration": "node scripts/generate-node-migration.mjs"
+    "generate-node-migration": "node scripts/generate-node-migration.mjs",
+    "generate-owner-approved-invitation": "node scripts/generate-owner-approved-invitation.mjs"
   },
   "keywords": [
     "nostr",

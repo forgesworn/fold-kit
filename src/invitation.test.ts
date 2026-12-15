@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { bytesToHex } from '@noble/hashes/utils'
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { base64urlnopad } from '@scure/base'
+import { nip44 } from 'nostr-tools'
+import { finalizeEvent, generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure'
 import { SimRelay, SimTransport } from '../test/sim-relay.js'
 import { KINDS } from './kinds.js'
 import type { RelayTransport } from './transport.js'
@@ -25,7 +27,7 @@ import {
   verifyInvitationDelegation,
 } from './invitation.js'
 import { deriveRoom } from './room.js'
-import { deriveEpoch } from './epoch.js'
+import { deriveEpoch, HISTORY_WINDOW_SECONDS, type LeftEpoch } from './epoch.js'
 
 const NOW = 1_800_000_000
 const now = () => NOW
@@ -126,6 +128,129 @@ describe('owner-approved room admission', () => {
   })
 })
 
+describe('an owner-approved grant from a keeper desk', () => {
+  const secret = new Uint8Array(32).fill(10)
+  const room = deriveRoom(secret)
+  const DAY = 86_400
+  const rotatedAt = NOW - 10 * DAY
+  const passed: LeftEpoch[] = [
+    { epoch: 1, secret: new Uint8Array(32).fill(21), leftAt: NOW - 6 * DAY },
+    { epoch: 2, secret: new Uint8Array(32).fill(22), leftAt: NOW - DAY },
+  ]
+  const current = { epoch: 3, secret: new Uint8Array(32).fill(23), rotatedAt, desk: 'authority' as const, passed }
+  const b64 = (bytes: Uint8Array) => base64urlnopad.encode(bytes)
+  const wire = (list: LeftEpoch[]) => list.map((e) => ({ epoch: e.epoch, secret: b64(e.secret), leftAt: e.leftAt }))
+
+  function setup() {
+    const { invitation: ordinary, inviterSk } = createRoomInvitation()
+    const invitation = { ...ordinary, ownerApprovedRoom: room.roomId }
+    const requesterSk = generateSecretKey()
+    const requester = getPublicKey(requesterSk)
+    const request = encodeInvitationRequest({ invitation, requesterSk, now: NOW })
+    const decode = { invitation, requesterSk, request: request.id, now: NOW }
+    const encode = { invitation, inviterSk, requester, request: request.id, roomSecret: secret, now: NOW }
+    const base = { v: 3, request: request.id, secret: b64(secret), epoch: current.epoch, epochSecret: b64(current.secret), rotatedAt }
+    /** The grant's plaintext body, as the requester reads it. */
+    const body = (event: Event) => JSON.parse(nip44.v2.decrypt(event.content, nip44.v2.utils.getConversationKey(requesterSk, event.pubkey)))
+    /** A grant with any body at all, signed and sealed by the real owner. */
+    const signed = (fields: Record<string, unknown>) => finalizeEvent({
+      kind: KINDS.INVITATION_GRANT,
+      created_at: NOW,
+      tags: [['d', deriveInvitationId(invitation)], ['p', requester]],
+      content: nip44.v2.encrypt(JSON.stringify(fields), nip44.v2.utils.getConversationKey(inviterSk, requester)),
+    }, inviterSk)
+    return { invitation, inviterSk, requesterSk, encode, decode, base, body, signed }
+  }
+
+  it('carries the desk and the passed epochs, oldest first, and reads them back', () => {
+    const s = setup()
+    const grant = encodeInvitationGrant({ ...s.encode, approvedEpoch: { ...current, passed: [...passed].reverse() } })
+    expect(s.body(grant)).toEqual({ ...s.base, desk: 'authority', passed: wire(passed) })
+    expect(decodeOwnerApprovedRoomAdmissionGrant(grant, s.decode)).toEqual({ secret, epoch: current })
+  })
+
+  it('without them, writes and reads the grant exactly as before', () => {
+    const s = setup()
+    const plain = { epoch: current.epoch, secret: current.secret, rotatedAt }
+    for (const approvedEpoch of [plain, { ...plain, passed: [] }]) {
+      const grant = encodeInvitationGrant({ ...s.encode, approvedEpoch })
+      expect(Object.keys(s.body(grant))).toEqual(['v', 'request', 'secret', 'epoch', 'epochSecret', 'rotatedAt'])
+      expect(decodeOwnerApprovedRoomAdmissionGrant(grant, s.decode)).toEqual({ secret, epoch: plain })
+    }
+    expect(decodeOwnerApprovedRoomAdmissionGrant(s.signed({ ...s.base, passed: [] }), s.decode)).toEqual({ secret, epoch: plain })
+  })
+
+  it('still reads a grant with fields it does not know, and a desk it does not know as none', () => {
+    const s = setup()
+    const plain = { epoch: current.epoch, secret: current.secret, rotatedAt }
+    expect(decodeOwnerApprovedRoomAdmissionGrant(s.signed({ ...s.base, later: { x: 1 }, note: 'more' }), s.decode)).toEqual({ secret, epoch: plain })
+    expect(decodeOwnerApprovedRoomAdmissionGrant(s.signed({ ...s.base, desk: 'members' }), s.decode)).toEqual({ secret, epoch: plain })
+    expect(decodeOwnerApprovedRoomAdmissionGrant(s.signed({
+      ...s.base, desk: 'authority', passed: wire(passed).map((e) => ({ ...e, later: true })), later: [1, 2],
+    }), s.decode)).toEqual({ secret, epoch: current })
+    expect(() => encodeInvitationGrant({ ...s.encode, approvedEpoch: { ...current, desk: 'members' as 'authority' } })).toThrow(/desk/)
+  })
+
+  it('refuses passed epochs that are not the room\'s earlier ones, when writing and when reading', () => {
+    const s = setup()
+    const late = { ...current, epoch: 20 }
+    const one = (epoch: number, leftAt = NOW - DAY, fill = 30): LeftEpoch => ({ epoch, secret: new Uint8Array(32).fill(fill), leftAt })
+    const cases: Array<[string, LeftEpoch[]]> = [
+      ['epoch 0', [one(0)]],
+      ['more than 16', Array.from({ length: 17 }, (_, i) => one(i + 1, NOW - DAY + i))],
+      ['a duplicate epoch', [one(4), one(4, NOW - 2 * DAY, 31)]],
+      ['leftAt before rotatedAt', [one(4, rotatedAt - 1)]],
+      ['leftAt after the grant', [one(4, NOW + 1)]],
+      ['an epoch not before the one granted', [one(20)]],
+      ['a secret that is not 32 bytes', [{ ...one(4), secret: new Uint8Array(31) }]],
+    ]
+    expect(() => encodeInvitationGrant({ ...s.encode, approvedEpoch: { ...late, passed: [one(4), one(5)] } })).not.toThrow()
+    for (const [why, list] of cases) {
+      expect(() => encodeInvitationGrant({ ...s.encode, approvedEpoch: { ...late, passed: list } }), why).toThrow(/passed epoch/)
+      expect(decodeOwnerApprovedRoomAdmissionGrant(s.signed({ ...s.base, epoch: 20, passed: wire(list) }), s.decode), why).toBeNull()
+    }
+    for (const bad of [{}, 'none', [null], [{ epoch: 4, secret: 7, leftAt: NOW - DAY }], [{ epoch: 4, secret: b64(new Uint8Array(32)), leftAt: 'yesterday' }]]) {
+      expect(decodeOwnerApprovedRoomAdmissionGrant(s.signed({ ...s.base, epoch: 20, passed: bad }), s.decode), JSON.stringify(bad)).toBeNull()
+    }
+  })
+
+  it('drops passed epochs the history window no longer covers, and refuses a grant that carries one', () => {
+    const s = setup()
+    const since = NOW - HISTORY_WINDOW_SECONDS
+    const longAgo = { ...current, rotatedAt: since - 10 * DAY }
+    const gone: LeftEpoch = { epoch: 1, secret: new Uint8Array(32).fill(41), leftAt: since - 1 }
+    const edge: LeftEpoch = { epoch: 2, secret: new Uint8Array(32).fill(42), leftAt: since }
+    const kept = encodeInvitationGrant({ ...s.encode, approvedEpoch: { ...longAgo, passed: [gone, edge] } })
+    expect(decodeOwnerApprovedRoomAdmissionGrant(kept, s.decode)?.epoch.passed).toEqual([edge])
+    const none = encodeInvitationGrant({ ...s.encode, approvedEpoch: { ...longAgo, passed: [gone] } })
+    expect(s.body(none).passed).toBeUndefined()
+    expect(decodeOwnerApprovedRoomAdmissionGrant(none, s.decode)?.epoch).toEqual({ epoch: 3, secret: current.secret, rotatedAt: longAgo.rotatedAt, desk: 'authority' })
+    expect(decodeOwnerApprovedRoomAdmissionGrant(s.signed({ ...s.base, rotatedAt: longAgo.rotatedAt, passed: wire([gone, edge]) }), s.decode)).toBeNull()
+  })
+
+  it('reaches the joiner through the exchange, and the host is told when the request was made', async () => {
+    const s = setup()
+    const relay = new SimRelay()
+    const hostTransport = new SimTransport(relay)
+    const guestTransport = new SimTransport(relay)
+    const madeAt: Array<number | undefined> = []
+    const host = hostRoomInvitation({
+      transport: hostTransport, invitation: s.invitation, inviterSk: s.inviterSk, roomSecret: secret, now,
+      approvedEpoch: () => current,
+      admit: (request) => { madeAt.push(request.createdAt); return true },
+    })
+    try {
+      const admission = await requestOwnerApprovedRoomAdmission({ transport: guestTransport, invitation: s.invitation, now, timeoutMs: 800 })
+      expect(admission).toEqual({ secret, epoch: current })
+      expect(madeAt).toEqual([NOW])
+    } finally {
+      host.close()
+      hostTransport.close()
+      guestTransport.close()
+    }
+  })
+})
+
 describe('invitation envelopes', () => {
   it('accepts a fresh request that proves possession of the bearer', () => {
     const host = createRoomInvitation()
@@ -135,6 +260,7 @@ describe('invitation envelopes', () => {
     expect(decodeInvitationRequest(event, { invitation: host.invitation, now: NOW })).toEqual({
       device: getPublicKey(requesterSk),
       request: event.id,
+      createdAt: NOW,
     })
   })
 
@@ -612,7 +738,14 @@ describe('asking before letting people in', () => {
     const host = createRoomInvitation()
     const sk = generateSecretKey()
     const plain = encodeInvitationRequest({ invitation: host.invitation, requesterSk: sk, now: NOW })
-    expect(decodeInvitationRequest(plain, { invitation: host.invitation, now: NOW })).toEqual({ device: getPublicKey(sk), request: plain.id })
+    expect(decodeInvitationRequest(plain, { invitation: host.invitation, now: NOW })).toEqual({ device: getPublicKey(sk), request: plain.id, createdAt: NOW })
     expect(() => encodeInvitationRequest({ invitation: host.invitation, requesterSk: sk, now: NOW, participant: 'nope' })).toThrow()
+  })
+
+  it('a request says when it was made: the signed event\'s own time, not the reader\'s', () => {
+    const host = createRoomInvitation()
+    const earlier = encodeInvitationRequest({ invitation: host.invitation, requesterSk: generateSecretKey(), now: NOW - 30 })
+    expect(decodeInvitationRequest(earlier, { invitation: host.invitation, now: NOW })?.createdAt).toBe(earlier.created_at)
+    expect(earlier.created_at).toBe(NOW - 30)
   })
 })

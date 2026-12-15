@@ -41,7 +41,10 @@ if (!existsSync(distIndex) || !existsSync(distLane) || !existsSync(distMls) || !
 const BUDGETS_KB = {
   // Explicit Tor link parsing and v3 onion relay validation add no dependency.
   // With the existing exports, index measures 80.9 KiB / 24.5 KiB gzip.
-  index: { minified: 81.3, gzip: 24.8 },
+  // The owner-approved grant's keeper desk and passed epochs, with their
+  // checks, add 1.5 KiB / 0.4 KiB gzip without a dependency: index measured
+  // at 82.4 KiB / 24.9 KiB gzip.
+  index: { minified: 82.8, gzip: 25.2 },
   lane: { minified: 1.2, gzip: 0.7 },
   // Separate opt-in v4 codec measured at 12.8 KiB / 5.1 KiB gzip.
   // Existing index/lane budgets stay unchanged.
