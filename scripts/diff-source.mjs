@@ -310,6 +310,230 @@ const SCHEDULE_CHANGES = {
   ],
 }
 
+const PQ_SEAL_CHANGES = {
+  "src/credential.ts": [
+    [
+      "import { isPqSealCommitment, isSealPubkey, PQ_SEAL_TAG, SEAL_TAG } from './seal.js'\n",
+      "import { isSealPubkey, SEAL_TAG } from './seal.js'\n",
+      1,
+    ],
+    [
+      "  seal?: string\n  /** Optional 64-hex SHA-256 commitment to the device's ML-KEM-768 seal key\n   *  (`pqSealCommitment(ek)`), binding the roster/request PQ key to the\n   *  participant's signature. Omitted, byte-identical to before. */\n  pqSeal?: string\n}",
+      "  seal?: string\n}",
+      1,
+    ],
+    [
+      "  if (opts.seal !== undefined && !isSealPubkey(opts.seal)) throw new Error('a seal key must be an x-only public key on the curve')\n  if (opts.pqSeal !== undefined && !isPqSealCommitment(opts.pqSeal)) throw new Error('a pqseal commitment must be 32-byte hex')\n",
+      "  if (opts.seal !== undefined && !isSealPubkey(opts.seal)) throw new Error('a seal key must be an x-only public key on the curve')\n",
+      1,
+    ],
+    [
+      "      ...(opts.seal !== undefined ? [[SEAL_TAG, opts.seal.toLowerCase()]] : []),\n      ...(opts.pqSeal !== undefined ? [[PQ_SEAL_TAG, opts.pqSeal.toLowerCase()]] : []),\n",
+      "      ...(opts.seal !== undefined ? [[SEAL_TAG, opts.seal.toLowerCase()]] : []),\n",
+      1,
+    ],
+  ],
+  "src/invitation.ts": [
+    [
+      "import { DEFAULT_REPLY_DELAY_MS, defaultReplySchedule, replyDelay, type ReplyDelayRange, type ReplySchedule } from './quiet-reply.js'\nimport { generatePqSealKey, hybridSealTo, openSealed, parsePqSealEk } from './seal.js'\n",
+      "import { DEFAULT_REPLY_DELAY_MS, defaultReplySchedule, replyDelay, type ReplyDelayRange, type ReplySchedule } from './quiet-reply.js'\n",
+      1,
+    ],
+    [
+      "  accountProof?: Event\n  /** Optional base64url ML-KEM-768 encapsulation key for 0-RTT hybrid PQ grant sealing. */\n  pq?: string\n}",
+      "  accountProof?: Event\n}",
+      1,
+    ],
+    [
+      "  accountProof?: Event\n  /** Ephemeral ML-KEM-768 encapsulation key for 0-RTT hybrid PQ grant sealing. */\n  pqEk?: Uint8Array | string\n}",
+      "  accountProof?: Event\n}",
+      1,
+    ],
+    [
+      "  verifiedParticipant?: string\n  /** Ephemeral ML-KEM-768 encapsulation key advertised by the requester. */\n  pqEk?: Uint8Array\n}",
+      "  verifiedParticipant?: string\n}",
+      1,
+    ],
+    [
+      "    body.accountProof = opts.accountProof\n  }\n  if (opts.pqEk !== undefined) {\n    const ek = parsePqSealEk(opts.pqEk)\n    if (!ek) throw new Error('invalid ML-KEM-768 encapsulation key')\n    body.pq = base64urlnopad.encode(ek)\n  }\n",
+      "    body.accountProof = opts.accountProof\n  }\n",
+      1,
+    ],
+    [
+      "    if (accountProofMatches(body.accountProof, { invitation: opts.invitation, device: decoded.device, participant: decoded.participant, now: event.created_at })) decoded.verifiedParticipant = decoded.participant\n    if (body.pq !== undefined) {\n      const ek = parsePqSealEk(body.pq)\n      if (!ek) return null\n      decoded.pqEk = ek\n    }\n    return decoded",
+      "    if (accountProofMatches(body.accountProof, { invitation: opts.invitation, device: decoded.device, participant: decoded.participant, now: event.created_at })) decoded.verifiedParticipant = decoded.participant\n    return decoded",
+      1,
+    ],
+    [
+      "  approvedEpoch?: OwnerApprovedRoomEpoch\n  /** Ephemeral ML-KEM-768 encapsulation key from the requester's invitation request. */\n  pqEk?: Uint8Array | string\n}",
+      "  approvedEpoch?: OwnerApprovedRoomEpoch\n}",
+      1,
+    ],
+    [
+      "  const pqEk = opts.pqEk !== undefined ? parsePqSealEk(opts.pqEk) : undefined\n  if (opts.pqEk !== undefined && !pqEk) throw new Error('invalid ML-KEM-768 encapsulation key')\n  const content = pqEk\n    ? hybridSealTo(JSON.stringify(body), opts.inviterSk, requester, pqEk)\n    : nip44.v2.encrypt(JSON.stringify(body), nip44.v2.utils.getConversationKey(opts.inviterSk, requester))\n  return finalizeEvent(\n    {\n      kind: KINDS.INVITATION_GRANT,\n      created_at: opts.now,\n      tags: [\n        ['d', deriveInvitationId(opts.invitation)],\n        ['p', requester],\n      ],\n      content,",
+      "  const conversationKey = nip44.v2.utils.getConversationKey(opts.inviterSk, requester)\n  return finalizeEvent(\n    {\n      kind: KINDS.INVITATION_GRANT,\n      created_at: opts.now,\n      tags: [\n        ['d', deriveInvitationId(opts.invitation)],\n        ['p', requester],\n      ],\n      content: nip44.v2.encrypt(JSON.stringify(body), conversationKey),",
+      1,
+    ],
+    [
+      "  maxAgeSeconds?: number\n  /** Ephemeral 64-byte ML-KEM-768 seed paired with the request's `pqEk`. */\n  pqSeed?: Uint8Array\n}",
+      "  maxAgeSeconds?: number\n}",
+      1,
+    ],
+    [
+      "  const pqKeys = opts.pqSeed ? [{ pqSeed: opts.pqSeed }] : []\n  const body = JSON.parse(openSealed(event.content, event.pubkey, opts.requesterSk, undefined, pqKeys)) as Record<string, unknown>",
+      "  const conversationKey = nip44.v2.utils.getConversationKey(opts.requesterSk, event.pubkey)\n  const body = JSON.parse(nip44.v2.decrypt(event.content, conversationKey)) as Record<string, unknown>",
+      1,
+    ],
+    [
+      "            delegation,\n            ...(request.pqEk ? { pqEk: request.pqEk } : {}),\n            ...(opts.epoch ? { epoch: opts.epoch() } : {}),",
+      "            delegation,\n            ...(opts.epoch ? { epoch: opts.epoch() } : {}),",
+      1,
+    ],
+    [
+      "  signal?: AbortSignal\n  /** Use an ephemeral ML-KEM-768 keypair for 0-RTT hybrid PQ grant sealing. Default `true`. */\n  pq?: boolean\n}",
+      "  signal?: AbortSignal\n}",
+      1,
+    ],
+    [
+      "    let ownedKey: Uint8Array | undefined\n    const ephemeralPq = opts.pq !== false ? generatePqSealKey() : undefined\n    let request: Event | undefined",
+      "    let ownedKey: Uint8Array | undefined\n    let request: Event | undefined",
+      1,
+    ],
+    [
+      "      ownedKey?.fill(0)\n      ephemeralPq?.seed.fill(0)\n      settle()",
+      "      ownedKey?.fill(0)\n      settle()",
+      1,
+    ],
+    [
+      "        const admission = decode(event, {\n          invitation: opts.invitation,\n          requesterSk: ownedKey!,\n          request: request.id,\n          now: now(),\n          ...(ephemeralPq ? { pqSeed: ephemeralPq.seed } : {}),\n        })",
+      "        const admission = decode(event, { invitation: opts.invitation, requesterSk: ownedKey!, request: request.id, now: now() })",
+      1,
+    ],
+    [
+      "        request = encodeInvitationRequest({ invitation: opts.invitation, requesterSk: ownedKey!, now: requestedAt,\n          ...(ephemeralPq ? { pqEk: ephemeralPq.ek } : {}),\n",
+      "        request = encodeInvitationRequest({ invitation: opts.invitation, requesterSk: ownedKey!, now: requestedAt,\n",
+      1,
+    ],
+  ],
+  "src/epoch.ts": [
+    [
+      "import { KINDS, REKEY_SHARD_KIND } from './kinds.js'\nimport { deriveRoom } from './room.js'\nimport { verifyDeviceCredential } from './credential.js'\nimport { evaluateAccess } from './access.js'\nimport { verifyEventUncached } from './verify.js'\nimport {\n  SENDER_TAG,\n  generatePqSealKey,\n  newerCredential,\n  openSealed,\n  parsePqSealEk,\n  pqSealFromSeed,\n  sealSender,\n  sealTo,\n  type PqSealDecryptKey,\n} from './seal.js'",
+      "import { KINDS } from './kinds.js'\nimport { deriveRoom } from './room.js'\nimport { verifyDeviceCredential } from './credential.js'\nimport { evaluateAccess } from './access.js'\nimport { verifyEventUncached } from './verify.js'\nimport { SENDER_TAG, newerCredential, openSealed, sealSender, sealTo } from './seal.js'",
+      1,
+    ],
+    [
+      "/** A rekey recipient: a device, the newest credential the sender holds\n *  for it, and optionally its ML-KEM-768 encapsulation key. */\nexport interface RekeyRecipient {\n  device: string\n  credential?: DeviceCredential\n  pqSeal?: Uint8Array | string\n}\n\nexport interface RekeyShardBody {\n  v: 1\n  epoch: number\n  rekey: string\n  part: number\n  keys: Record<string, string>\n}\n\nexport interface RekeyShardNotice {\n  epoch: number\n  rekeyId: string\n  part: number\n  secret?: Uint8Array\n  sealedMode?: 'pq-hybrid' | 'classical'\n}",
+      "/** A rekey recipient: a device, and the newest credential the sender holds\n *  for it. */\nexport interface RekeyRecipient {\n  device: string\n  credential?: DeviceCredential\n}",
+      1,
+    ],
+    [
+      "      keys[device] = sealTo(plaintext, sender.sk, device, recipient.credential, recipient.pqSeal !== undefined ? { pqSeal: recipient.pqSeal } : undefined)\n",
+      "      keys[device] = sealTo(plaintext, sender.sk, device, recipient.credential)\n",
+      1,
+    ],
+    [
+      "\nconst DEFAULT_REKEY_EVENT_BYTES = 64 * 1024\nconst shardUtf8 = new TextEncoder()\n\nfunction rekeyEventFrameBytes(event: Event): number {\n  return shardUtf8.encode(JSON.stringify(['EVENT', event])).length\n}\n\nfunction estimateNip44ContentLen(plaintextJson: string): number {\n  const byteLen = shardUtf8.encode(plaintextJson).length\n  if (byteLen < 1 || byteLen > 65_535) return Number.POSITIVE_INFINITY\n  const padded = nip44.v2.utils.calcPaddedLen(byteLen)\n  return Math.ceil((67 + padded) / 3) * 4\n}\n\nfunction estimateRekeyFrameBytes(\n  kind: number,\n  createdAt: number,\n  tags: string[][],\n  pubkey: string,\n  bodyJson: string,\n): number {\n  const contentLen = estimateNip44ContentLen(bodyJson)\n  if (!Number.isFinite(contentLen)) return Number.POSITIVE_INFINITY\n  // NIP-44 output is strictly ASCII base64, so overhead + contentLen is exact UTF-8 bytes.\n  const shell = shardUtf8.encode(\n    JSON.stringify(['EVENT', { id: '0'.repeat(64), pubkey, created_at: createdAt, kind, tags, content: '', sig: '0'.repeat(128) }]),\n  ).length\n  return shell + contentLen\n}\n\n/**\n * Encode a rekey, automatically splitting overflow recipient seals across\n * `REKEY_SHARD_KIND` (1466) events when a single kind-1462 event would exceed\n * `maxBytes` (default 64 KiB). When all seals fit, returns `[primary]` byte-\n * identical to `encodeRekeyEvent`. When split, forces `commit: true` on the\n * primary event so every shard recipient verifies its recovered secret against\n * the authority-signed commitment.\n */\nexport function encodeRekeyEvents(opts: EncodeRekeyOptions & { maxBytes?: number }): Event[] {\n  const maxBytes = opts.maxBytes ?? DEFAULT_REKEY_EVENT_BYTES\n  if (opts.closed || opts.recipients.length === 0) {\n    return [encodeRekeyEvent(opts)]\n  }\n\n  require32(opts.authoritySk, 'authority secret key')\n  require32(opts.next.secret, 'epoch secret')\n  const roomId = requireHex32(opts.roomId, 'room id')\n  const epoch = requireEpochNumber(opts.next.epoch)\n  if (epoch !== opts.current.epoch + 1) throw new Error('a rekey moves the room forward by exactly one epoch')\n  const removed = [...new Set(opts.removed.map((p) => requireHex32(p, 'removed participant')))].sort()\n  if (opts.scheduled && (removed.length > 0 || opts.closed)) throw new Error('a scheduled rekey removes nobody and does not close the room')\n  if (opts.destruct && !opts.closed) throw new Error('only a closing rekey can self-destruct the room')\n\n  const authority = getPublicKey(opts.authoritySk)\n  const sealed: SealedSecret = { v: 1, secret: base64urlnopad.encode(opts.next.secret) }\n  const plaintext = JSON.stringify(sealed)\n  const sender = oneTimeSenderOf(opts)\n  const entries: Array<[string, string]> = []\n  try {\n    const seenDevices = new Set<string>()\n    for (const raw of opts.recipients) {\n      const recipient = typeof raw === 'string' ? { device: raw } : raw\n      const device = requireHex32(recipient.device, 'recipient device')\n      if (seenDevices.has(device)) continue\n      seenDevices.add(device)\n      entries.push([device, sealTo(plaintext, sender.sk, device, recipient.credential, recipient.pqSeal !== undefined ? { pqSeal: recipient.pqSeal } : undefined)])\n    }\n  } finally {\n    sender.discard()\n  }\n\n  const primaryTags = withExpiration([\n    ['d', roomId],\n    ['epoch', String(epoch)],\n    ...sender.tags,\n  ], opts.expiresAt)\n\n  const primaryBodyJson = (subset: ReadonlyArray<[string, string]>, forceCommit: boolean): string => {\n    const keys: Record<string, string> = {}\n    for (const [device, cipher] of subset) keys[device] = cipher\n    const body: RekeyBody = {\n      v: 1,\n      epoch,\n      removed,\n      ...(opts.by !== undefined ? { by: requireHex32(opts.by, 'admin') } : {}),\n      ...(opts.scheduled ? { scheduled: true } : {}),\n      ...(forceCommit || opts.commit ? { commit: epochCommitment(roomId, epoch, opts.next.secret) } : {}),\n      ...(opts.members !== undefined ? { members: memberListOf(opts.members, removed) } : {}),\n      keys,\n    }\n    return JSON.stringify(body)\n  }\n\n  const signPrimary = (bodyJson: string): Event => finalizeEvent(\n    {\n      kind: KINDS.ROOM_REKEY,\n      created_at: opts.now,\n      tags: primaryTags,\n      content: nip44.v2.encrypt(bodyJson, opts.current.key),\n    },\n    opts.authoritySk,\n  )\n\n  const singleBody = primaryBodyJson(entries, false)\n  if (estimateRekeyFrameBytes(KINDS.ROOM_REKEY, opts.now, primaryTags, authority, singleBody) <= maxBytes) {\n    return [signPrimary(singleBody)]\n  }\n\n  // Binary search the largest prefix of entries fitting in the primary event (with commit: true).\n  const emptyBody = primaryBodyJson([], true)\n  if (estimateRekeyFrameBytes(KINDS.ROOM_REKEY, opts.now, primaryTags, authority, emptyBody) > maxBytes) {\n    return [signPrimary(singleBody)]\n  }\n  let lo = 0\n  let hi = entries.length\n  let bestPrimaryBody = emptyBody\n  while (lo < hi) {\n    const mid = Math.ceil((lo + hi) / 2)\n    const cand = primaryBodyJson(entries.slice(0, mid), true)\n    if (estimateRekeyFrameBytes(KINDS.ROOM_REKEY, opts.now, primaryTags, authority, cand) <= maxBytes) {\n      lo = mid\n      bestPrimaryBody = cand\n    } else {\n      hi = mid - 1\n    }\n  }\n  const primary = signPrimary(bestPrimaryBody)\n  if (rekeyEventFrameBytes(primary) > maxBytes) {\n    // Safety net: should never trigger because estimate is exact.\n    throw new Error('primary rekey exceeded maxBytes')\n  }\n\n  const out: Event[] = [primary]\n  let idx = lo\n  let part = 1\n  while (idx < entries.length) {\n    const shardTags = withExpiration([\n      ['d', roomId],\n      ['epoch', String(epoch)],\n      ['e', primary.id],\n      ['part', String(part)],\n      ...sender.tags,\n    ], opts.expiresAt)\n    const shardBodyJson = (subset: ReadonlyArray<[string, string]>): string => {\n      const keys: Record<string, string> = {}\n      for (const [device, cipher] of subset) keys[device] = cipher\n      const body: RekeyShardBody = { v: 1, epoch, rekey: primary.id, part, keys }\n      return JSON.stringify(body)\n    }\n\n    let sLo = 1\n    let sHi = entries.length - idx\n    let bestShardBody = shardBodyJson(entries.slice(idx, idx + 1))\n    if (estimateRekeyFrameBytes(REKEY_SHARD_KIND, opts.now, shardTags, authority, bestShardBody) > maxBytes) {\n      throw new Error('single rekey recipient exceeds maxBytes')\n    }\n    while (sLo < sHi) {\n      const mid = Math.ceil((sLo + sHi) / 2)\n      const cand = shardBodyJson(entries.slice(idx, idx + mid))\n      if (estimateRekeyFrameBytes(REKEY_SHARD_KIND, opts.now, shardTags, authority, cand) <= maxBytes) {\n        sLo = mid\n        bestShardBody = cand\n      } else {\n        sHi = mid - 1\n      }\n    }\n    out.push(\n      finalizeEvent(\n        {\n          kind: REKEY_SHARD_KIND,\n          created_at: opts.now,\n          tags: shardTags,\n          content: nip44.v2.encrypt(bestShardBody, opts.current.key),\n        },\n        opts.authoritySk,\n      ),\n    )\n    idx += sLo\n    part += 1\n  }\n  return out\n}\n",
+      "",
+      1,
+    ],
+    [
+      "  secret?: Uint8Array\n  /** Whether this device's copy was opened with hybrid ML-KEM-768. Absent for classical NIP-44. */\n  sealedMode?: 'pq-hybrid'\n  /** The participants the authority listed as in the room. Absent from a",
+      "  secret?: Uint8Array\n  /** The participants the authority listed as in the room. Absent from a",
+      1,
+    ],
+    [
+      "  sealSks?: readonly Uint8Array[]\n  /** Paired PQ + classical seal keys this device holds, newest first. */\n  pqSealKeys?: readonly PqSealDecryptKey[]\n}",
+      "  sealSks?: readonly Uint8Array[]\n}",
+      1,
+    ],
+    [
+      "        const sealed = JSON.parse(openSealed(mine, sender, opts.deviceSk, opts.sealSks, opts.pqSealKeys)) as Partial<SealedSecret>\n        if (sealed.v === 1 && typeof sealed.secret === 'string') {\n          const secret = base64urlnopad.decode(sealed.secret)\n          if (secret.length === 32) {\n            notice.secret = secret\n            if (mine.startsWith('pq1.')) notice.sealedMode = 'pq-hybrid'\n          }\n        }",
+      "        const sealed = JSON.parse(openSealed(mine, sender, opts.deviceSk, opts.sealSks)) as Partial<SealedSecret>\n        if (sealed.v === 1 && typeof sealed.secret === 'string') {\n          const secret = base64urlnopad.decode(sealed.secret)\n          if (secret.length === 32) notice.secret = secret\n        }",
+      1,
+    ],
+    [
+      "\n/** Extract the authority-signed `commit` from a primary kind-1462 rekey event,\n *  used to verify split kind-1466 shard secrets without altering `RekeyNotice`. */\nexport function readRekeyCommit(\n  event: Event,\n  opts: PeekRekeyOptions & { current: EpochKeys },\n): string | undefined {\n  try {\n    const epoch = peekRekeyEvent(event, opts)\n    if (epoch === null || epoch !== opts.current.epoch + 1) return undefined\n    const body = JSON.parse(nip44.v2.decrypt(event.content, opts.current.key)) as Partial<RekeyBody>\n    if (body.v !== 1 || body.epoch !== epoch) return undefined\n    return typeof body.commit === 'string' && HEX64.test(body.commit) ? normaliseHex(body.commit) : undefined\n  } catch {\n    return undefined\n  }\n}\n\nexport interface DecodeRekeyShardOptions extends DecodeRekeyOptions {\n  /** Primary kind-1462 rekey event id; when supplied, the shard's `e` tag and body must match. */\n  primaryId?: string\n  /** Authority-signed commitment from the primary kind-1462 rekey; when supplied, the opened secret MUST match. */\n  expectedCommit?: string\n}\n\n/** Read a kind-1466 split-rekey shard event. Returns null on any validation failure. */\nexport function decodeRekeyShardEvent(event: Event, opts: DecodeRekeyShardOptions): RekeyShardNotice | null {\n  try {\n    if (event.kind !== REKEY_SHARD_KIND) return null\n    if (!hexEquals(event.pubkey, opts.authority)) return null\n    const roomId = requireHex32(opts.roomId, 'room id')\n    if (event.tags.find((t) => t[0] === 'd')?.[1]?.toLowerCase() !== roomId) return null\n    const epochTag = event.tags.find((t) => t[0] === 'epoch')?.[1]\n    if (epochTag === undefined || !/^[1-9][0-9]{0,6}$/.test(epochTag)) return null\n    const epoch = Number(epochTag)\n    if (epoch > MAX_EPOCH || epoch !== opts.current.epoch + 1) return null\n    const rekeyTag = event.tags.find((t) => t[0] === 'e')?.[1]\n    if (rekeyTag === undefined || !HEX64.test(rekeyTag)) return null\n    if (opts.primaryId !== undefined && !hexEquals(rekeyTag, opts.primaryId)) return null\n    const partTag = event.tags.find((t) => t[0] === 'part')?.[1]\n    if (partTag === undefined || !/^[1-9][0-9]{0,6}$/.test(partTag)) return null\n    const part = Number(partTag)\n    if (!verifyEventUncached(event)) return null\n\n    const body = JSON.parse(nip44.v2.decrypt(event.content, opts.current.key)) as Partial<RekeyShardBody>\n    if (\n      body.v !== 1 ||\n      body.epoch !== epoch ||\n      typeof body.rekey !== 'string' ||\n      !hexEquals(body.rekey, rekeyTag) ||\n      body.part !== part ||\n      typeof body.keys !== 'object' ||\n      body.keys === null\n    ) {\n      return null\n    }\n    const out: RekeyShardNotice = { epoch, rekeyId: normaliseHex(rekeyTag), part }\n    const device = getPublicKey(opts.deviceSk)\n    const mine = Object.entries(body.keys).find(([to]) => hexEquals(to, device))?.[1]\n    const sender = sealSender(event)\n    if (typeof mine === 'string' && sender !== null) {\n      try {\n        const sealed = JSON.parse(openSealed(mine, sender, opts.deviceSk, opts.sealSks, opts.pqSealKeys)) as Partial<SealedSecret>\n        if (sealed.v === 1 && typeof sealed.secret === 'string') {\n          const secret = base64urlnopad.decode(sealed.secret)\n          if (secret.length === 32) {\n            if (opts.expectedCommit !== undefined && !hexEquals(epochCommitment(roomId, epoch, secret), opts.expectedCommit)) {\n              secret.fill(0)\n              return null\n            }\n            out.secret = secret\n            out.sealedMode = mine.startsWith('pq1.') ? 'pq-hybrid' : 'classical'\n          }\n        }\n      } catch {\n        // Not readable by this device's keys.\n      }\n    }\n    return out\n  } catch {\n    return null\n  }\n}\n",
+      "",
+      1,
+    ],
+    [
+      "  admission: string\n  /** Optional base64url-encoded ML-KEM-768 encapsulation key for hybrid PQ grant sealing. */\n  pq?: string\n}",
+      "  admission: string\n}",
+      1,
+    ],
+    [
+      "  proof?: KindredProof\n  /** Optional ML-KEM-768 encapsulation key (raw 1,184 bytes or base64url). */\n  pqSeal?: Uint8Array | string\n  now: number",
+      "  proof?: KindredProof\n  now: number",
+      1,
+    ],
+    [
+      "  const pqEk = opts.pqSeal !== undefined ? parsePqSealEk(opts.pqSeal) : undefined\n  if (opts.pqSeal !== undefined && !pqEk) throw new Error('invalid ML-KEM-768 encapsulation key')\n  const body: EpochRequestBody = {\n    v: 1,\n    credential: opts.credential,\n    ...(opts.proof ? { proof: opts.proof } : {}),\n    admission,\n    ...(pqEk ? { pq: base64urlnopad.encode(pqEk) } : {}),\n  }",
+      "  const body: EpochRequestBody = { v: 1, credential: opts.credential, ...(opts.proof ? { proof: opts.proof } : {}), admission }",
+      1,
+    ],
+    [
+      "  request: string\n  pqSeal?: Uint8Array\n}",
+      "  request: string\n}",
+      1,
+    ],
+    [
+      "    let pqSeal: Uint8Array | undefined\n    if (body.pq !== undefined) {\n      pqSeal = parsePqSealEk(body.pq)\n      if (!pqSeal) return null\n    }\n    return {\n      request: { device: verdict.device, participant: verdict.participant, request: event.id, ...(pqSeal ? { pqSeal } : {}) },\n      credential: body.credential,\n    }",
+      "    return { request: { device: verdict.device, participant: verdict.participant, request: event.id }, credential: body.credential }",
+      1,
+    ],
+    [
+      "  credential?: DeviceCredential\n  /** Optional ML-KEM-768 encapsulation key for hybrid PQ grant sealing. */\n  pqSeal?: Uint8Array | string\n  /** Allow an uncommitted request-scoped `pqSeal` when `credential` carries no `pqseal` tag. */\n  allowUncommittedPq?: boolean\n  /** A conference room's end",
+      "  credential?: DeviceCredential\n  /** A conference room's end",
+      1,
+    ],
+    [
+      "    content = sealTo(\n      JSON.stringify(body),\n      sender.sk,\n      device,\n      opts.credential,\n      opts.pqSeal !== undefined ? { pqSeal: opts.pqSeal, allowUncommittedPq: opts.allowUncommittedPq } : undefined,\n    )",
+      "    content = sealTo(JSON.stringify(body), sender.sk, device, opts.credential)",
+      1,
+    ],
+    [
+      "  sealSks?: readonly Uint8Array[]\n  /** Paired PQ + classical seal keys this device holds, newest first. */\n  pqSealKeys?: readonly PqSealDecryptKey[]\n  request: string",
+      "  sealSks?: readonly Uint8Array[]\n  request: string",
+      1,
+    ],
+    [
+      "    const body = JSON.parse(openSealed(event.content, sender, opts.deviceSk, opts.sealSks, opts.pqSealKeys)) as Partial<EpochGrantBody>",
+      "    const body = JSON.parse(openSealed(event.content, sender, opts.deviceSk, opts.sealSks)) as Partial<EpochGrantBody>",
+      1,
+    ],
+    [
+      "  credentialFor?: (device: string) => DeviceCredential | undefined\n  /** Optional known ML-KEM-768 encapsulation key per device (from the roster). */\n  pqSealFor?: (device: string) => Uint8Array | string | undefined\n  /** Somebody the room",
+      "  credentialFor?: (device: string) => DeviceCredential | undefined\n  /** Somebody the room",
+      1,
+    ],
+    [
+      "          try {\n            const sealCred = sealCredential(request, read.credential, opts.credentialFor, roomId, now())\n            let knownPq: Uint8Array | string | undefined\n            try { knownPq = opts.pqSealFor?.(request.device) } catch { knownPq = undefined }\n            const pqSeal = knownPq ?? request.pqSeal\n            if (refused) {\n              grant = encodeEpochGrant({\n                roomId,\n                authoritySk: opts.authoritySk,\n                device: request.device,\n                request: request.request,\n                now: now(),\n                refused,\n                credential: sealCred,\n                ...(pqSeal !== undefined ? { pqSeal, allowUncommittedPq: knownPq === undefined } : {}),\n                expiresAt: opts.expiresAt,\n                ...(opts.oneTimeSender ? { oneTimeSender: true } : {}),\n              })\n            } else {\n              const epoch = opts.current()\n              grant = encodeEpochGrant({\n                roomId,\n                authoritySk: opts.authoritySk,\n                device: request.device,\n                request: request.request,\n                now: now(),\n                epoch,\n                removed: [...opts.removed()],\n                ...(opts.members ? { members: [...opts.members()] } : {}),\n                ...(opts.past ? { passed: passedFor(opts.past, epoch.epoch, now()) } : {}),\n                credential: sealCred,\n                ...(pqSeal !== undefined ? { pqSeal, allowUncommittedPq: knownPq === undefined } : {}),\n                expiresAt: opts.expiresAt,\n                ...(opts.oneTimeSender ? { oneTimeSender: true } : {}),\n              })\n            }",
+      "          try {\n            if (refused) {\n              grant = encodeEpochGrant({\n                roomId,\n                authoritySk: opts.authoritySk,\n                device: request.device,\n                request: request.request,\n                now: now(),\n                refused,\n                credential: sealCredential(request, read.credential, opts.credentialFor, roomId, now()),\n                expiresAt: opts.expiresAt,\n                ...(opts.oneTimeSender ? { oneTimeSender: true } : {}),\n              })\n            } else {\n              const epoch = opts.current()\n              grant = encodeEpochGrant({\n                roomId,\n                authoritySk: opts.authoritySk,\n                device: request.device,\n                request: request.request,\n                now: now(),\n                epoch,\n                removed: [...opts.removed()],\n                ...(opts.members ? { members: [...opts.members()] } : {}),\n                ...(opts.past ? { passed: passedFor(opts.past, epoch.epoch, now()) } : {}),\n                credential: sealCredential(request, read.credential, opts.credentialFor, roomId, now()),\n                expiresAt: opts.expiresAt,\n                ...(opts.oneTimeSender ? { oneTimeSender: true } : {}),\n              })\n            }",
+      1,
+    ],
+    [
+      "  sealSks?: () => readonly Uint8Array[]\n  /** Paired PQ + classical seal keys this device holds. */\n  pqSealKeys?: () => readonly PqSealDecryptKey[]\n  /** Optional explicit ML-KEM-768 encapsulation key advertised in this request. */\n  pqSeal?: Uint8Array | string\n  /** Set `true` to mint an ephemeral ML-KEM-768 keypair when `pqSeal` is omitted. */\n  pq?: boolean\n}",
+      "  sealSks?: () => readonly Uint8Array[]\n}",
+      1,
+    ],
+    [
+      "  const device = getPublicKey(opts.deviceSk)\n  const ephemeralPq = opts.pq === true && opts.pqSeal === undefined ? generatePqSealKey() : undefined\n  const requestPq = opts.pqSeal !== undefined ? opts.pqSeal : ephemeralPq?.ek\n  const request = encodeEpochRequest({",
+      "  const device = getPublicKey(opts.deviceSk)\n  const request = encodeEpochRequest({",
+      1,
+    ],
+    [
+      "    proof: opts.proof,\n    ...(requestPq !== undefined ? { pqSeal: requestPq } : {}),\n    now: now(),",
+      "    proof: opts.proof,\n    now: now(),",
+      1,
+    ],
+    [
+      "      stopMembers()\n      ephemeralPq?.seed.fill(0)\n      settle()\n    }\n    const pqKeys = (): readonly PqSealDecryptKey[] => {\n      const caller = opts.pqSealKeys?.() ?? []\n      if (!ephemeralPq) return caller\n      return [{ pqSeed: ephemeralPq.seed, pqEk: ephemeralPq.ek }, ...caller]\n    }\n    unsub = opts.transport.subscribe([{ kinds: [KINDS.EPOCH_GRANT], '#d': [roomId], '#p': [device] }], (event) => {\n      const grant = decodeEpochGrant(event, {\n        roomId,\n        authority: opts.authority,\n        deviceSk: opts.deviceSk,\n        sealSks: opts.sealSks?.(),\n        pqSealKeys: pqKeys(),\n        request: request.id,",
+      "      stopMembers()\n      settle()\n    }\n    unsub = opts.transport.subscribe([{ kinds: [KINDS.EPOCH_GRANT], '#d': [roomId], '#p': [device] }], (event) => {\n      const grant = decodeEpochGrant(event, {\n        roomId,\n        authority: opts.authority,\n        deviceSk: opts.deviceSk,\n        sealSks: opts.sealSks?.(),\n        request: request.id,",
+      1,
+    ],
+  ],
+}
+
 /**
  * Seal keys (0.7.0, see docs/seal-key.md): a credential may name the
  * device's seal key, and rekeys and epoch grants are sealed to it instead of
@@ -369,7 +593,7 @@ const SEAL_CHANGES = {
   let kitText = readKit('src/credential.ts')
   const sourceText = readAtCommit('src/credential.ts')
   let missing = false
-  for (const [kit, source, count] of SEAL_CHANGES['src/credential.ts']) {
+  for (const [kit, source, count] of [...PQ_SEAL_CHANGES['src/credential.ts'], ...SEAL_CHANGES['src/credential.ts']]) {
     const found = kitText.split(kit).length - 1
     if (found !== count) {
       failures += 1
@@ -857,7 +1081,7 @@ function checkWholeFileWithDeclaredChanges(kitPath, changes, importRewrites) {
 }
 
 for (const f of ['invitation.ts', 'persistent-invitation.ts', 'epoch.ts']) {
-  checkWholeFileWithDeclaredChanges(`src/${f}`, [...(OWNER_APPROVED_DESK_CHANGES[`src/${f}`] ?? []), ...(OWNER_APPROVED_INVITATION_CHANGES[`src/${f}`] ?? []), ...(LINK_AUTHORITY_CHANGES[`src/${f}`] ?? []), ...(EVIDENCE_CARRIER_CHANGES[`src/${f}`] ?? []), ...(STORAGE_CHANGES[`src/${f}`] ?? []), ...(HOST_ONE_TIME_SENDER_CHANGES[`src/${f}`] ?? []), ...(ONE_TIME_SENDER_CHANGES[`src/${f}`] ?? []), ...(INVITATION_RETRY_CHANGES[`src/${f}`] ?? []), ...(QUIET_REPLY_CHANGES[`src/${f}`] ?? []), ...(INVITATION_DECLINE_CHANGES[`src/${f}`] ?? []), ...(INVITATION_ACCOUNT_CHANGES[`src/${f}`] ?? []), ...(GRANT_PUBLICATION_CHANGES[`src/${f}`] ?? []), ...(DESTRUCT_CHANGES[`src/${f}`] ?? []), ...(SCHEDULE_CHANGES[`src/${f}`] ?? []), ...(SEAL_CHANGES[`src/${f}`] ?? []), ...(KNOWN_MEMBERS_CHANGES[`src/${f}`] ?? []), ...(MEMBER_EPOCH_CHANGES[`src/${f}`] ?? []), ...(ROOM_RELAY_CHANGES[`src/${f}`] ?? []), ...CONFERENCE_CHANGES[`src/${f}`]], [["from './transport.js'", "from './relay-pool.js'"]])
+  checkWholeFileWithDeclaredChanges(`src/${f}`, [...(PQ_SEAL_CHANGES[`src/${f}`] ?? []), ...(OWNER_APPROVED_DESK_CHANGES[`src/${f}`] ?? []), ...(OWNER_APPROVED_INVITATION_CHANGES[`src/${f}`] ?? []), ...(LINK_AUTHORITY_CHANGES[`src/${f}`] ?? []), ...(EVIDENCE_CARRIER_CHANGES[`src/${f}`] ?? []), ...(STORAGE_CHANGES[`src/${f}`] ?? []), ...(HOST_ONE_TIME_SENDER_CHANGES[`src/${f}`] ?? []), ...(ONE_TIME_SENDER_CHANGES[`src/${f}`] ?? []), ...(INVITATION_RETRY_CHANGES[`src/${f}`] ?? []), ...(QUIET_REPLY_CHANGES[`src/${f}`] ?? []), ...(INVITATION_DECLINE_CHANGES[`src/${f}`] ?? []), ...(INVITATION_ACCOUNT_CHANGES[`src/${f}`] ?? []), ...(GRANT_PUBLICATION_CHANGES[`src/${f}`] ?? []), ...(DESTRUCT_CHANGES[`src/${f}`] ?? []), ...(SCHEDULE_CHANGES[`src/${f}`] ?? []), ...(SEAL_CHANGES[`src/${f}`] ?? []), ...(KNOWN_MEMBERS_CHANGES[`src/${f}`] ?? []), ...(MEMBER_EPOCH_CHANGES[`src/${f}`] ?? []), ...(ROOM_RELAY_CHANGES[`src/${f}`] ?? []), ...CONFERENCE_CHANGES[`src/${f}`]], [["from './transport.js'", "from './relay-pool.js'"]])
 }
 checkWholeFileWithDeclaredChanges('src/link.ts', [...TOR_LINK_CHANGES, ...OWNER_APPROVED_INVITATION_CHANGES['src/link.ts'], ...LINK_AUTHORITY_CHANGES['src/link.ts']], [])
 checkWholeFile('test/sim-relay.ts', 'test/sim-relay.ts', [["from '../src/transport.js'", "from '../src/relay-pool.js'"]])

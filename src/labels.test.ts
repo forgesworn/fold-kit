@@ -25,6 +25,7 @@ import { PERSISTENT_INVITATION_LABELS } from './persistent-invitation.js'
 import { LIVE_PERSISTENT_ADMISSION_LABELS } from './live-persistent-admission.js'
 import { MLS_ADMISSION_LABELS } from './mls-admission.js'
 import { ROOM_LABELS } from './room.js'
+import { SEAL_LABELS } from './seal.js'
 import { NODE_MIGRATION_LABELS } from './node-migration.js'
 import { NODE_ROOM_LABELS } from './node-room.js'
 
@@ -75,6 +76,8 @@ const FROZEN_LABELS: readonly string[] = [
   'kithmoot/v1/persistent-live/request-key',
   'kithmoot/v1/room-id',
   'kithmoot/v1/room-key',
+  'kithmoot/v1/pq-seal-mlkem768',
+  'kithmoot/v1/hybrid-seal-mlkem768',
   'kithmoot/v2/invitation-delegation:',
   'kithmoot/v2/invitation-id',
   'kithmoot/v2/invitation-request-key',
@@ -130,6 +133,7 @@ const MODULE_LABEL_LISTS: ReadonlyArray<readonly [string, readonly string[]]> = 
   ['persistent-invitation.ts', PERSISTENT_INVITATION_LABELS],
   ['live-persistent-admission.ts', LIVE_PERSISTENT_ADMISSION_LABELS],
   ['room.ts', ROOM_LABELS],
+  ['seal.ts', SEAL_LABELS],
   ['node-room.ts', NODE_ROOM_LABELS],
   ['mls-admission.ts', MLS_ADMISSION_LABELS],
 ]

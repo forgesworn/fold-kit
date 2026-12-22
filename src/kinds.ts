@@ -62,3 +62,8 @@ export const KINDS = {
    * secret and the removed set, or a refusal. Ephemeral for the same reason. */
   EPOCH_GRANT: 20469,
 } as const
+
+
+/** Additional shard of a post-quantum split rekey carrying overflow recipient
+ *  keys when a single kind-1462 event would exceed the 64 KiB relay cap. */
+export const REKEY_SHARD_KIND = 1466 as const

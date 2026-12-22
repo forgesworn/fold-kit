@@ -3,7 +3,7 @@ import { verifyEventUncached } from './verify.js'
 import { hexEquals, normaliseHex } from './hex.js'
 import type { ParticipantIdentity, UnsignedEvent } from './identity.js'
 import type { DeviceCredential } from './types.js'
-import { isSealPubkey, SEAL_TAG } from './seal.js'
+import { isPqSealCommitment, isSealPubkey, PQ_SEAL_TAG, SEAL_TAG } from './seal.js'
 
 export interface CreateCredentialOptions {
   /**
@@ -35,6 +35,10 @@ export interface CreateCredentialOptions {
    *  then sealed instead of the device key. See `seal.ts`. Omitted, the
    *  credential is byte-identical to one minted before seal keys. */
   seal?: string
+  /** Optional 64-hex SHA-256 commitment to the device's ML-KEM-768 seal key
+   *  (`pqSealCommitment(ek)`), binding the roster/request PQ key to the
+   *  participant's signature. Omitted, byte-identical to before. */
+  pqSeal?: string
 }
 
 /** The longest a person-scoped credential may run. A phone that leaves the house is better at seven days. */
@@ -79,6 +83,7 @@ export async function createDeviceCredential(opts: CreateCredentialOptions): Pro
   if (!person && opts.roomId === undefined) throw new Error('a room credential needs a room')
   if (person && opts.expiresAt - now > PERSON_CREDENTIAL_MAX_SECONDS) throw new Error('a person credential may not run more than 30 days')
   if (opts.seal !== undefined && !isSealPubkey(opts.seal)) throw new Error('a seal key must be an x-only public key on the curve')
+  if (opts.pqSeal !== undefined && !isPqSealCommitment(opts.pqSeal)) throw new Error('a pqseal commitment must be 32-byte hex')
   const unsigned: UnsignedEvent = {
     kind: KINDS.CREDENTIAL,
     created_at: now,
@@ -89,6 +94,7 @@ export async function createDeviceCredential(opts: CreateCredentialOptions): Pro
       ...(person ? [['scope', 'person']] : []),
       ...(opts.label !== undefined ? [['label', opts.label]] : []),
       ...(opts.seal !== undefined ? [[SEAL_TAG, opts.seal.toLowerCase()]] : []),
+      ...(opts.pqSeal !== undefined ? [[PQ_SEAL_TAG, opts.pqSeal.toLowerCase()]] : []),
     ],
     content: '',
   }

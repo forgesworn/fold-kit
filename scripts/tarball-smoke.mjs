@@ -85,6 +85,9 @@ const expectedMain = ${JSON.stringify([
       'LIVE_PERSISTENT_REQUEST_SECONDS', 'LIVE_PERSISTENT_RESPONSE_SECONDS', 'LIVE_PERSISTENT_ADMISSION_LABELS',
       'createSubKeyCertificate', 'verifySubKeyCertificate', 'SUB_KEY_CERTIFICATE_SCOPE',
       'LANES', 'LANE_MEANING', 'LANE_LABEL', 'LANE_GLYPH', 'isLane', 'laneOfRelayUrl', 'laneOfRelays', 'weakestLane', 'isDowngrade',
+      'REKEY_SHARD_KIND', 'ML_KEM_768_EK_BYTES', 'ML_KEM_768_DK_BYTES', 'ML_KEM_768_CT_BYTES', 'ML_KEM_768_SS_BYTES', 'ML_KEM_768_SEED_BYTES',
+      'initMlKemWasm', 'mlKemBackend', 'mlKem768CheckEk', 'mlKem768Keygen', 'mlKem768KeygenFromSeed', 'mlKem768Encaps', 'mlKem768Decaps', 'mlKem768DecapsFromSeed',
+      'PQ_SEAL_TAG', 'PQ_SEAL_PREFIX', 'pqSealFromSeed', 'pqSealCommitment', 'encodeRekeyEvents', 'readRekeyCommit', 'decodeRekeyShardEvent',
     ])}
 const expectedLane = ${JSON.stringify(['LANES', 'LANE_MEANING', 'LANE_LABEL', 'LANE_GLYPH', 'isLane', 'laneOfRelayUrl', 'laneOfRelays', 'weakestLane', 'isDowngrade'])}
 
@@ -152,6 +155,8 @@ const requestKey = new Uint8Array(Buffer.from(vector.requestSecretHex, 'hex'))
 const mlsRequest = mls.decodeMlsAdmissionRequestV4({ fragment: vector.fragment, event: vector.requestEvent, localSecretKey: requestKey, side: 'joiner', now: vector.now })
 const mlsAnswer = mls.decodeMlsAdmissionAnswerV4({ fragment: vector.fragment, request: mlsRequest, event: vector.allowEvent, requestSecretKey: requestKey, now: vector.now })
 if (mls.readMlsAdmissionAnswerV4(mlsAnswer).digest !== vector.allowDigest) throw new Error('packaged MLS Allow evidence did not verify')
+const pqVectors = JSON.parse(readFileSync(new URL('./node_modules/@forgesworn/fold-kit/vectors/pq-seal-vectors.json', import.meta.url), 'utf8'))
+if (!pqVectors?.groups?.pqSeal?.length) throw new Error('packaged pq-seal-vectors.json is missing')
 console.log('tarball-smoke: all ' + expectedMain.length + ' main exports and ' + expectedLane.length + ' lane exports and ' + expectedMls.length + ' MLS exports present and callable')
 `,
   )

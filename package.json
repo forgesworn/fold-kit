@@ -1,6 +1,6 @@
 {
   "name": "@forgesworn/fold-kit",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Circle primitives for private Nostr groups nobody operates: epoch keys, link invites, removal by rekey, device credentials.",
   "type": "module",
   "main": "./dist/index.js",
@@ -54,7 +54,8 @@
     "CHANGELOG.md",
     "vectors/node-room-vectors.json",
     "vectors/node-migration-vectors.json",
-    "vectors/owner-approved-invitation-vectors.json"
+    "vectors/owner-approved-invitation-vectors.json",
+    "vectors/pq-seal-vectors.json"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -65,6 +66,7 @@
     "generate-fold": "node scripts/generate-fold.mjs",
     "generate-member-epoch": "node scripts/generate-member-epoch.mjs",
     "generate-seal": "node scripts/generate-seal.mjs",
+    "generate-pq-seal": "node scripts/generate-pq-seal.mjs",
     "generate-schedule": "node scripts/generate-schedule.mjs",
     "generate-destruct": "node scripts/generate-destruct.mjs",
     "generate-storage": "node scripts/generate-storage.mjs",

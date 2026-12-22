@@ -15,6 +15,7 @@ import { HISTORY_WINDOW_SECONDS, MAX_EPOCH, MAX_HISTORY_EPOCHS, type LeftEpoch, 
 import type { ParticipantIdentity } from './identity.js'
 import { decodeInvitationDecline, InvitationDeclinedError } from './invitation-decline.js'
 import { DEFAULT_REPLY_DELAY_MS, defaultReplySchedule, replyDelay, type ReplyDelayRange, type ReplySchedule } from './quiet-reply.js'
+import { generatePqSealKey, hybridSealTo, openSealed, parsePqSealEk } from './seal.js'
 
 const INVITATION_ID_INFO = 'kithmoot/v2/invitation-id'
 const INVITATION_REQUEST_KEY_INFO = 'kithmoot/v2/invitation-request-key'
@@ -192,6 +193,8 @@ interface InvitationRequestBody {
    *  of that account; only a matching accountProof can do that. */
   participant?: string
   accountProof?: Event
+  /** Optional base64url ML-KEM-768 encapsulation key for 0-RTT hybrid PQ grant sealing. */
+  pq?: string
 }
 
 /** How much of a name an admission request carries. The same bound as a
@@ -208,6 +211,8 @@ export interface EncodeInvitationRequestOptions {
    *  The proof stays inside the bearer-encrypted request, never a public relay
    *  event. Without it, `participant` remains an unverified claim. */
   accountProof?: Event
+  /** Ephemeral ML-KEM-768 encapsulation key for 0-RTT hybrid PQ grant sealing. */
+  pqEk?: Uint8Array | string
 }
 
 export interface EncodeInvitationAccountProofOptions {
@@ -258,6 +263,8 @@ export interface InvitationRequest {
    *  bound to this exact invitation, request-signing device and timestamp.
    *  Never authorise automatic admission from `participant` alone. */
   verifiedParticipant?: string
+  /** Ephemeral ML-KEM-768 encapsulation key advertised by the requester. */
+  pqEk?: Uint8Array
 }
 
 /** Prove possession of the bearer without putting it, or a traffic key, on a relay. */
@@ -271,6 +278,11 @@ export function encodeInvitationRequest(opts: EncodeInvitationRequestOptions): E
   if (opts.accountProof !== undefined) {
     if (!accountProofMatches(opts.accountProof, { invitation: opts.invitation, device, participant: body.participant, now: opts.now })) throw new Error('invalid invitation account proof')
     body.accountProof = opts.accountProof
+  }
+  if (opts.pqEk !== undefined) {
+    const ek = parsePqSealEk(opts.pqEk)
+    if (!ek) throw new Error('invalid ML-KEM-768 encapsulation key')
+    body.pq = base64urlnopad.encode(ek)
   }
   return finalizeEvent(
     {
@@ -319,6 +331,11 @@ export function decodeInvitationRequest(
     }
     if (typeof body.participant === 'string' && /^[0-9a-f]{64}$/i.test(body.participant)) decoded.participant = body.participant.toLowerCase()
     if (accountProofMatches(body.accountProof, { invitation: opts.invitation, device: decoded.device, participant: decoded.participant, now: event.created_at })) decoded.verifiedParticipant = decoded.participant
+    if (body.pq !== undefined) {
+      const ek = parsePqSealEk(body.pq)
+      if (!ek) return null
+      decoded.pqEk = ek
+    }
     return decoded
   } catch {
     return null
@@ -458,6 +475,8 @@ export interface EncodeInvitationGrantOptions {
   epoch?: number
   /** A fresh epoch held by the root of an owner-approved invitation. */
   approvedEpoch?: OwnerApprovedRoomEpoch
+  /** Ephemeral ML-KEM-768 encapsulation key from the requester's invitation request. */
+  pqEk?: Uint8Array | string
 }
 
 function validApprovedEpoch(epoch: OwnerApprovedRoomEpoch, original: Uint8Array, at: number): boolean {
@@ -550,7 +569,11 @@ export function encodeInvitationGrant(opts: EncodeInvitationGrantOptions): Event
       ...(opts.epoch !== undefined && Number.isSafeInteger(opts.epoch) && opts.epoch >= 0 ? { epoch: opts.epoch } : {}),
     }
   }
-  const conversationKey = nip44.v2.utils.getConversationKey(opts.inviterSk, requester)
+  const pqEk = opts.pqEk !== undefined ? parsePqSealEk(opts.pqEk) : undefined
+  if (opts.pqEk !== undefined && !pqEk) throw new Error('invalid ML-KEM-768 encapsulation key')
+  const content = pqEk
+    ? hybridSealTo(JSON.stringify(body), opts.inviterSk, requester, pqEk)
+    : nip44.v2.encrypt(JSON.stringify(body), nip44.v2.utils.getConversationKey(opts.inviterSk, requester))
   return finalizeEvent(
     {
       kind: KINDS.INVITATION_GRANT,
@@ -559,7 +582,7 @@ export function encodeInvitationGrant(opts: EncodeInvitationGrantOptions): Event
         ['d', deriveInvitationId(opts.invitation)],
         ['p', requester],
       ],
-      content: nip44.v2.encrypt(JSON.stringify(body), conversationKey),
+      content,
     },
     opts.inviterSk,
   )
@@ -571,6 +594,8 @@ export interface DecodeInvitationGrantOptions {
   request: string
   now: number
   maxAgeSeconds?: number
+  /** Ephemeral 64-byte ML-KEM-768 seed paired with the request's `pqEk`. */
+  pqSeed?: Uint8Array
 }
 
 function openInvitationGrant(event: Event, opts: DecodeInvitationGrantOptions): {
@@ -582,8 +607,8 @@ function openInvitationGrant(event: Event, opts: DecodeInvitationGrantOptions): 
   const requester = getPublicKey(opts.requesterSk)
   const addressed = event.tags.find((t) => t[0] === 'p')?.[1]
   if (addressed === undefined || !hexEquals(addressed, requester)) return null
-  const conversationKey = nip44.v2.utils.getConversationKey(opts.requesterSk, event.pubkey)
-  const body = JSON.parse(nip44.v2.decrypt(event.content, conversationKey)) as Record<string, unknown>
+  const pqKeys = opts.pqSeed ? [{ pqSeed: opts.pqSeed }] : []
+  const body = JSON.parse(openSealed(event.content, event.pubkey, opts.requesterSk, undefined, pqKeys)) as Record<string, unknown>
   if (typeof body.request !== 'string' || !hexEquals(body.request, opts.request) || typeof body.secret !== 'string') return null
   const secret = base64urlnopad.decode(body.secret)
   if (secret.length !== 32) return null
@@ -925,6 +950,7 @@ export function hostRoomInvitation(opts: HostRoomInvitationOptions): { close(): 
             roomSecret: opts.roomSecret,
             now: now(),
             delegation,
+            ...(request.pqEk ? { pqEk: request.pqEk } : {}),
             ...(opts.epoch ? { epoch: opts.epoch() } : {}),
             ...(opts.approvedEpoch ? { approvedEpoch: opts.approvedEpoch() } : {}),
           })
@@ -1000,6 +1026,8 @@ export interface RequestRoomAdmissionOptions {
    *  A signer error is a failed request, never a switch to another account. */
   identity?: ParticipantIdentity
   signal?: AbortSignal
+  /** Use an ephemeral ML-KEM-768 keypair for 0-RTT hybrid PQ grant sealing. Default `true`. */
+  pq?: boolean
 }
 
 /** Resolve the room and a bounded responder delegation. Anonymous requests
@@ -1029,6 +1057,7 @@ function requestInvitationGrant<T>(
   return new Promise<T>((resolve, reject) => {
     let settled = false
     let ownedKey: Uint8Array | undefined
+    const ephemeralPq = opts.pq !== false ? generatePqSealKey() : undefined
     let request: Event | undefined
     let retry: ReturnType<typeof setInterval> | undefined
     let expiry: ReturnType<typeof setTimeout> | undefined
@@ -1042,6 +1071,7 @@ function requestInvitationGrant<T>(
       opts.signal?.removeEventListener('abort', abort)
       try { unsub() } catch { /* A broken observer cannot keep the request live. */ }
       ownedKey?.fill(0)
+      ephemeralPq?.seed.fill(0)
       settle()
     }
     function abort(): void {
@@ -1088,7 +1118,13 @@ function requestInvitationGrant<T>(
         if (!request) return
         const declined = decodeInvitationDecline(event, { invitation: opts.invitation, requesterSk: ownedKey!, request: request.id, now: now() })
         if (declined) { finish(() => reject(new InvitationDeclinedError())); return }
-        const admission = decode(event, { invitation: opts.invitation, requesterSk: ownedKey!, request: request.id, now: now() })
+        const admission = decode(event, {
+          invitation: opts.invitation,
+          requesterSk: ownedKey!,
+          request: request.id,
+          now: now(),
+          ...(ephemeralPq ? { pqSeed: ephemeralPq.seed } : {}),
+        })
         if (admission !== null) finish(() => resolve(admission))
       })
       if (settled) { unsub(); return }
@@ -1098,6 +1134,7 @@ function requestInvitationGrant<T>(
         const at = now()
         if (!Number.isSafeInteger(at) || Math.abs(at - requestedAt) > INVITATION_MAX_AGE_SECONDS) throw new Error('the invitation request expired while signing')
         request = encodeInvitationRequest({ invitation: opts.invitation, requesterSk: ownedKey!, now: requestedAt,
+          ...(ephemeralPq ? { pqEk: ephemeralPq.ek } : {}),
           ...(opts.name !== undefined ? { name: opts.name } : {}), ...(participant !== undefined ? { participant } : {}),
           ...(accountProof ? { accountProof } : {}) })
         retry = setInterval(ask, retryMs)
