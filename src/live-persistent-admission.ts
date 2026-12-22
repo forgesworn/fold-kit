@@ -8,6 +8,7 @@ import { decodePersistentInvitation, type PersistentRoomAdmission } from './pers
 import { deriveRoom } from './room.js'
 import { verifyEventUncached } from './verify.js'
 import { KINDS } from './kinds.js'
+import { hybridSealTo, openSealed, parsePqSealEk } from './seal.js'
 
 const REQUEST_KEY = 'kithmoot/v1/persistent-live/request-key'
 const PROFILE = 'persistent-live'
@@ -30,6 +31,7 @@ export interface LivePersistentRequest {
   requester: string
   createdAt: number
   expiresAt: number
+  pqEk?: Uint8Array
 }
 
 /** Capability evidence only. The caller must still perform epoch admission. */
@@ -57,16 +59,16 @@ function context(opts: LivePersistentContext): void {
   check(HEX.test(opts.invitation.inviter) && HEX.test(opts.roomId))
 }
 
-function fields(raw: unknown, names: readonly string[]): asserts raw is Record<string, unknown> {
+function fields(raw: unknown, names: readonly string[], optional: readonly string[] = []): asserts raw is Record<string, unknown> {
   check(typeof raw === 'object' && raw !== null && !Array.isArray(raw))
   const keys = Object.keys(raw)
-  check(keys.length === names.length && keys.every(k => names.includes(k)))
+  check(names.every(k => keys.includes(k)) && keys.every(k => names.includes(k) || optional.includes(k)))
 }
 
 /** Minified JSON also rejects duplicate fields and ambiguous number spellings. */
-function body(raw: string, names: readonly string[]): Record<string, unknown> {
+function body(raw: string, names: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   const parsed: unknown = JSON.parse(raw)
-  fields(parsed, names)
+  fields(parsed, names, optional)
   check(JSON.stringify(parsed) === raw)
   return parsed
 }
@@ -97,11 +99,11 @@ function eventBounds(raw: unknown, contentLimit: number, byteLimit: number, tags
  * and reject duplicate JSON keys before a general event reader can discard them. */
 export function parseLivePersistentEvent(json: string, request: boolean): Event | null {
   try {
-    const max = request ? 4096 : 20480
+    const max = request ? 6144 : 20480
     check(typeof json === 'string' && json.length <= max && utf8.encode(json).length <= max)
     const raw: unknown = JSON.parse(json)
     check(JSON.stringify(raw) === json)
-    eventBounds(raw, request ? 2048 : 16384, max, 3)
+    eventBounds(raw, request ? 4096 : 16384, max, 3)
     return raw
   } catch { return null }
 }
@@ -110,7 +112,7 @@ function envelope(event: Event, opts: LivePersistentContext, kind: number, recip
   context(opts)
   clock(now)
   const request = kind === KINDS.INVITATION_REQUEST
-  eventBounds(event, request ? 2048 : 16384, request ? 4096 : 20480, 3)
+  eventBounds(event, request ? 4096 : 16384, request ? 6144 : 20480, 3)
   check(event.kind === kind && event.created_at <= now + SKEW)
   check(event.tags.length === 3 && event.tags.every(t => t.length === 2))
   const tag = (name: string): string => {
@@ -146,14 +148,16 @@ export function decodeLivePersistentDescriptor(encoded: string, invitation: Room
   } catch { return null }
 }
 
-export function encodeLivePersistentRequest(opts: LivePersistentContext & { requesterSk: Uint8Array; now: number }): Event {
+export function encodeLivePersistentRequest(opts: LivePersistentContext & { requesterSk: Uint8Array; now: number; pqEk?: Uint8Array | string }): Event {
   context(opts)
   clock(opts.now)
+  const pqEk = opts.pqEk !== undefined ? parsePqSealEk(opts.pqEk) : undefined
+  if (opts.pqEk !== undefined && !pqEk) throw new Error('invalid ML-KEM-768 encapsulation key')
   return finalizeEvent({ kind: KINDS.INVITATION_REQUEST, created_at: opts.now,
     tags: [['d', deriveInvitationId(opts.invitation)], ['p', opts.invitation.inviter],
       ['expiration', String(opts.now + LIVE_PERSISTENT_REQUEST_SECONDS)]],
     content: nip44.v2.encrypt(JSON.stringify({ v: 1, profile: PROFILE, room: opts.roomId,
-      requester: getPublicKey(opts.requesterSk) }), key(opts.invitation)),
+      requester: getPublicKey(opts.requesterSk), ...(pqEk ? { pq: base64urlnopad.encode(pqEk) } : {}) }), key(opts.invitation)),
   }, opts.requesterSk)
 }
 
@@ -161,9 +165,14 @@ export function decodeLivePersistentRequest(event: Event, opts: LivePersistentCo
   try {
     const expiresAt = envelope(event, opts, KINDS.INVITATION_REQUEST, opts.invitation.inviter, opts.now)
     check(expiresAt === event.created_at + LIVE_PERSISTENT_REQUEST_SECONDS)
-    const raw = body(nip44.v2.decrypt(event.content, key(opts.invitation)), ['v', 'profile', 'room', 'requester'])
+    const raw = body(nip44.v2.decrypt(event.content, key(opts.invitation)), ['v', 'profile', 'room', 'requester'], ['pq'])
     check(raw.v === 1 && raw.profile === PROFILE && raw.room === opts.roomId && raw.requester === event.pubkey)
-    return { requestId: event.id, requester: event.pubkey, createdAt: event.created_at, expiresAt }
+    let pqEk: Uint8Array | undefined
+    if (raw.pq !== undefined) {
+      pqEk = parsePqSealEk(raw.pq)
+      check(pqEk !== undefined)
+    }
+    return { requestId: event.id, requester: event.pubkey, createdAt: event.created_at, expiresAt, ...(pqEk ? { pqEk } : {}) }
   } catch { return null }
 }
 
@@ -185,12 +194,15 @@ export function encodeLivePersistentAnswer(opts: LivePersistentContext & {
   check(request !== null && integer(opts.epoch) && getPublicKey(opts.inviterSk) === opts.invitation.inviter)
   check(opts.now >= request.createdAt - SKEW)
   invitationOf(opts.invitationEvent, opts, opts.now, opts.now)
+  const payload = JSON.stringify({ v: 1, profile: PROFILE, request: request.requestId,
+    room: opts.roomId, epoch: opts.epoch, invitation: wire(opts.invitationEvent) })
+  const content = request.pqEk
+    ? hybridSealTo(payload, opts.inviterSk, request.requester, request.pqEk)
+    : nip44.v2.encrypt(payload, nip44.v2.utils.getConversationKey(opts.inviterSk, request.requester))
   const event = finalizeEvent({ kind: KINDS.INVITATION_GRANT, created_at: opts.now,
     tags: [['d', deriveInvitationId(opts.invitation)], ['p', request.requester],
       ['expiration', String(Math.min(request.expiresAt, opts.now + LIVE_PERSISTENT_RESPONSE_SECONDS))]],
-    content: nip44.v2.encrypt(JSON.stringify({ v: 1, profile: PROFILE, request: request.requestId,
-      room: opts.roomId, epoch: opts.epoch, invitation: wire(opts.invitationEvent) }),
-    nip44.v2.utils.getConversationKey(opts.inviterSk, request.requester)),
+    content,
   }, opts.inviterSk)
   eventBounds(event, 16384, 20480, 3)
   return event
@@ -198,7 +210,7 @@ export function encodeLivePersistentAnswer(opts: LivePersistentContext & {
 
 /** Stateless proof reader. The request owner consumes a result at most once. */
 export function decodeLivePersistentAnswer(event: Event, opts: LivePersistentContext & {
-  request: Event; requesterSk: Uint8Array; now: number
+  request: Event; requesterSk: Uint8Array; now: number; pqSeed?: Uint8Array
 }): LivePersistentAnswer | null {
   try {
     const request = decodeLivePersistentRequest(opts.request, opts)
@@ -206,8 +218,8 @@ export function decodeLivePersistentAnswer(event: Event, opts: LivePersistentCon
     const expiresAt = envelope(event, opts, KINDS.INVITATION_GRANT, request.requester, opts.now)
     check(event.pubkey === opts.invitation.inviter && event.created_at >= request.createdAt - SKEW)
     check(expiresAt === Math.min(request.expiresAt, event.created_at + LIVE_PERSISTENT_RESPONSE_SECONDS))
-    const raw = body(nip44.v2.decrypt(event.content,
-      nip44.v2.utils.getConversationKey(opts.requesterSk, opts.invitation.inviter)),
+    const pqKeys = opts.pqSeed ? [{ pqSeed: opts.pqSeed }] : []
+    const raw = body(openSealed(event.content, opts.invitation.inviter, opts.requesterSk, undefined, pqKeys),
     ['v', 'profile', 'request', 'room', 'epoch', 'invitation'])
     check(raw.v === 1 && raw.profile === PROFILE && raw.request === request.requestId && raw.room === opts.roomId && integer(raw.epoch))
     const admission = invitationOf(raw.invitation, opts, opts.now, event.created_at)

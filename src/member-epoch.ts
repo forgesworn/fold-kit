@@ -10,7 +10,7 @@ import { evaluateAccess } from './access.js'
 import { verifyEventUncached } from './verify.js'
 import { withExpiration } from './expiration.js'
 import { epochCommitment } from './epoch-commit.js'
-import { openSealed, sealTo } from './seal.js'
+import { generatePqSealKey, openSealed, parsePqSealEk, sealTo, type PqSealDecryptKey } from './seal.js'
 import { KINDS } from './kinds.js'
 import {
   MAX_EPOCH,
@@ -181,6 +181,8 @@ interface MemberEpochRequestBody {
   admission: string
   /** The epoch the asking device is at. */
   have: number
+  /** Optional base64url ML-KEM-768 encapsulation key for hybrid PQ member grants. */
+  pq?: string
 }
 
 export interface EncodeMemberEpochRequestOptions {
@@ -192,6 +194,8 @@ export interface EncodeMemberEpochRequestOptions {
   roomKey: Uint8Array
   credential: DeviceCredential
   proof?: KindredProof
+  /** Optional ML-KEM-768 encapsulation key (raw 1,184 bytes or base64url). */
+  pqSeal?: Uint8Array | string
   /** The epoch this device is at. */
   have: number
   now: number
@@ -204,6 +208,8 @@ export function encodeMemberEpochRequest(opts: EncodeMemberEpochRequestOptions):
   const roomId = requireHex32(opts.roomId, 'room id')
   const authority = requireHex32(opts.authority, 'authority pubkey')
   if (!Number.isSafeInteger(opts.have) || opts.have < 0 || opts.have > MAX_EPOCH) throw new Error('have must be a small non-negative integer')
+  const pqEk = opts.pqSeal !== undefined ? parsePqSealEk(opts.pqSeal) : undefined
+  if (opts.pqSeal !== undefined && !pqEk) throw new Error('invalid ML-KEM-768 encapsulation key')
   const admission = epochRequestAdmission({ roomKey: opts.roomKey, roomId, authority, device: getPublicKey(opts.deviceSk), createdAt: opts.now })
   const body: MemberEpochRequestBody = {
     v: 1,
@@ -211,6 +217,7 @@ export function encodeMemberEpochRequest(opts: EncodeMemberEpochRequestOptions):
     ...(opts.proof ? { proof: opts.proof } : {}),
     admission,
     have: opts.have,
+    ...(pqEk ? { pq: base64urlnopad.encode(pqEk) } : {}),
   }
   return finalizeEvent(
     {
@@ -237,6 +244,7 @@ export interface MemberEpochRequest {
   participant: string
   request: string
   have: number
+  pqSeal?: Uint8Array
 }
 
 /** Null for anything malformed, stale, from a device that cannot prove
@@ -276,8 +284,13 @@ function readMemberEpochRequest(
       const proof = body.proof && typeof body.proof === 'object' ? body.proof : undefined
       if (!evaluateAccess(opts.policy, verdict.participant, proof, opts.now, roomId).admitted) return null
     }
+    let pqSeal: Uint8Array | undefined
+    if (body.pq !== undefined) {
+      pqSeal = parsePqSealEk(body.pq)
+      if (!pqSeal) return null
+    }
     return {
-      request: { device: verdict.device, participant: verdict.participant, request: event.id, have: body.have as number },
+      request: { device: verdict.device, participant: verdict.participant, request: event.id, have: body.have as number, ...(pqSeal ? { pqSeal } : {}) },
       credential: body.credential,
     }
   } catch {
@@ -312,6 +325,8 @@ export interface EncodeMemberEpochGrantOptions {
   /** The newest credential the member holds for the device: the grant is
    *  sealed to its seal key when it names one (see `seal.ts`). */
   credential?: DeviceCredential
+  pqSeal?: Uint8Array | string
+  allowUncommittedPq?: boolean
   now: number
   expiresAt?: ExpirationDeadline
 }
@@ -359,7 +374,13 @@ export function encodeMemberEpochGrant(opts: EncodeMemberEpochGrantOptions): Eve
         ['d', roomId],
         ['p', device],
       ], opts.expiresAt),
-      content: sealTo(JSON.stringify(body), signerSk, device, opts.credential),
+      content: sealTo(
+        JSON.stringify(body),
+        signerSk,
+        device,
+        opts.credential,
+        opts.pqSeal !== undefined ? { pqSeal: opts.pqSeal, allowUncommittedPq: opts.allowUncommittedPq } : undefined,
+      ),
     },
     signerSk,
   )
@@ -373,6 +394,8 @@ export interface DecodeMemberEpochGrantOptions {
   /** The seal key secrets this device holds, newest first, tried before
    *  the device key (see `seal.ts`). */
   sealSks?: readonly Uint8Array[]
+  /** Paired PQ + classical seal keys this device holds, newest first. */
+  pqSealKeys?: readonly PqSealDecryptKey[]
   /** The ids of this device's own outstanding member requests. */
   requests: ReadonlySet<string>
   /** Where this device is: the chain starts from this epoch's key. */
@@ -421,7 +444,7 @@ export function decodeMemberEpochGrant(event: Event, opts: DecodeMemberEpochGran
     const device = getPublicKey(opts.deviceSk)
     const addressed = event.tags.find((t) => t[0] === 'p')?.[1]
     if (addressed === undefined || !hexEquals(addressed, device)) return null
-    const body = JSON.parse(openSealed(event.content, event.pubkey, opts.deviceSk, opts.sealSks)) as Partial<MemberEpochGrantBody>
+    const body = JSON.parse(openSealed(event.content, event.pubkey, opts.deviceSk, opts.sealSks, opts.pqSealKeys)) as Partial<MemberEpochGrantBody>
     if (body.v !== 1 || typeof body.request !== 'string' || !HEX64.test(body.request)) return null
     if (![...opts.requests].some((r) => hexEquals(r, body.request as string))) return null
     if (!Array.isArray(body.secrets) || !Array.isArray(body.rekeys)) return null
@@ -502,6 +525,8 @@ export interface HostMemberEpochDeskOptions {
    *  the roster: see `HostRoomEpochOptions.credentialFor`. Keep it
    *  monotone. */
   credentialFor?: (device: string) => DeviceCredential | undefined
+  /** Optional known ML-KEM-768 encapsulation key per device (from the roster). */
+  pqSealFor?: (device: string) => Uint8Array | string | undefined
   /** Somebody the room does not know asked, after a removal. Called once
    *  per participant, and again every `reportUnknownEvery` seconds while
    *  they keep asking; nothing is published. Letting them in is making `known`
@@ -626,13 +651,18 @@ export function hostMemberEpochDesk(opts: HostMemberEpochDeskOptions): { close()
     if (!chain) return
     let grant: Event
     try {
+      const sealCred = sealCredential(request, presented, opts.credentialFor, roomId, now())
+      let knownPq: Uint8Array | string | undefined
+      try { knownPq = opts.pqSealFor?.(request.device) } catch { knownPq = undefined }
+      const pqSeal = knownPq ?? request.pqSeal
       grant = encodeMemberEpochGrant({
         roomId,
         device: request.device,
         request: request.request,
         epochs: chain.epochs,
         rekeys: chain.rekeys,
-        credential: sealCredential(request, presented, opts.credentialFor, roomId, now()),
+        credential: sealCred,
+        ...(pqSeal !== undefined ? { pqSeal, allowUncommittedPq: knownPq === undefined } : {}),
         now: now(),
         expiresAt: opts.expiresAt,
       })
@@ -743,6 +773,10 @@ export interface MemberEpochRequestOptions {
   /** The seal key secrets this device holds. Asked on every answer,
    *  because a credential may renew while the ask is out. */
   sealSks?: () => readonly Uint8Array[]
+  /** Paired PQ + classical seal keys this device holds. */
+  pqSealKeys?: () => readonly PqSealDecryptKey[]
+  pqSeal?: Uint8Array | string
+  pq?: boolean
   expiresAt?: ExpirationDeadline
 }
 
@@ -778,6 +812,7 @@ export function memberEpochSource(opts: MemberEpochRequestOptions): MemberEpochS
   return {
     start(onGrant) {
       const requests = new Set<string>()
+      const requestPqSeeds = new Map<string, { seed: Uint8Array; ek: Uint8Array }>()
       let stopped = false
       let begun = false
       /** Set once everything below is wired up; EOSE can arrive before. */
@@ -790,6 +825,8 @@ export function memberEpochSource(opts: MemberEpochRequestOptions): MemberEpochS
         stopped = true
         if (retry !== undefined) clearInterval(retry)
         if (replayWait !== undefined) clearTimeout(replayWait)
+        for (const entry of requestPqSeeds.values()) entry.seed.fill(0)
+        requestPqSeeds.clear()
         unsub()
         unsubRekeys()
       }
@@ -818,11 +855,15 @@ export function memberEpochSource(opts: MemberEpochRequestOptions): MemberEpochS
       }
       const unsub = opts.transport.subscribe([{ kinds: [MEMBER_EPOCH_KINDS.GRANT], '#d': [roomId], '#p': [device] }], (event) => {
         if (stopped) return
+        const pqKeys: PqSealDecryptKey[] = []
+        for (const entry of [...requestPqSeeds.values()].reverse()) pqKeys.push({ pqSeed: entry.seed, pqEk: entry.ek })
+        for (const entry of opts.pqSealKeys?.() ?? []) pqKeys.push(entry)
         const grant = decodeMemberEpochGrant(event, {
           roomId,
           authority,
           deviceSk: opts.deviceSk,
           sealSks: opts.sealSks?.(),
+          pqSealKeys: pqKeys,
           requests,
           current: current(),
           participant,
@@ -836,6 +877,8 @@ export function memberEpochSource(opts: MemberEpochRequestOptions): MemberEpochS
       })
       const ask = (): void => {
         if (stopped) return
+        const ephemeralPq = opts.pq === true && opts.pqSeal === undefined ? generatePqSealKey() : undefined
+        const reqPq = opts.pqSeal !== undefined ? opts.pqSeal : ephemeralPq?.ek
         let request: Event
         try {
           request = encodeMemberEpochRequest({
@@ -845,14 +888,24 @@ export function memberEpochSource(opts: MemberEpochRequestOptions): MemberEpochS
             roomKey: opts.roomKey,
             credential: opts.credential,
             proof: opts.proof,
+            ...(reqPq !== undefined ? { pqSeal: reqPq } : {}),
             have: current().epoch,
             now: now(),
             expiresAt: opts.expiresAt,
           })
         } catch {
+          ephemeralPq?.seed.fill(0)
           return
         }
         requests.add(request.id)
+        if (ephemeralPq) {
+          requestPqSeeds.set(request.id, { seed: ephemeralPq.seed, ek: ephemeralPq.ek })
+          if (requestPqSeeds.size > 16) {
+            const oldestKey = requestPqSeeds.keys().next().value!
+            requestPqSeeds.get(oldestKey)?.seed.fill(0)
+            requestPqSeeds.delete(oldestKey)
+          }
+        }
         if (requests.size > 16) requests.delete(requests.values().next().value!)
         opts.transport.publish(request).catch(() => {})
       }

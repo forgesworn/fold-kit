@@ -6,7 +6,7 @@ export { verifyEventUncached, boundedEventVerifier } from './verify.js'
 export type { UnsignedEvent, ParticipantIdentity } from './identity.js'
 export { localIdentity } from './identity.js'
 
-export { KINDS } from './kinds.js'
+export { KINDS, REKEY_SHARD_KIND } from './kinds.js'
 export type { DeviceCredential, AccessTier, AgentRule, RoomPolicy, KindredProof } from './types.js'
 
 export type { RelayTransport } from './transport.js'
@@ -21,17 +21,50 @@ export type { CreateCredentialOptions, VerifyResult } from './credential.js'
 
 export {
   SEAL_TAG,
+  PQ_SEAL_TAG,
+  PQ_SEAL_COMMITMENT_INFO,
+  HYBRID_SEAL_INFO,
+  PQ_SEAL_PREFIX,
+  SEAL_LABELS,
   SENDER_TAG,
   sealSender,
   isSealPubkey,
+  isPqSealCommitment,
   generateSealKey,
+  generatePqSealKey,
+  pqSealFromSeed,
+  pqSealCommitment,
+  parsePqSealEk,
   credentialSeal,
+  credentialPqSeal,
+  verifiedPqSealEk,
   sealTarget,
+  hybridConversationKey,
+  hybridSealTo,
+  openHybridSealed,
   sealTo,
   openSealed,
   newerCredential,
 } from './seal.js'
-export type { SealKey } from './seal.js'
+export type { SealKey, PqSealKey, PqSealDecryptKey, SealToOptions } from './seal.js'
+
+export {
+  ML_KEM_768_EK_BYTES,
+  ML_KEM_768_DK_BYTES,
+  ML_KEM_768_CT_BYTES,
+  ML_KEM_768_SS_BYTES,
+  ML_KEM_768_SEED_BYTES,
+  initMlKemWasm,
+  initMlKemWasm as initPqWasm,
+  mlKemBackend,
+  mlKemBackend as pqBackend,
+  mlKem768CheckEk,
+  mlKem768Keygen,
+  mlKem768KeygenFromSeed,
+  mlKem768Encaps,
+  mlKem768Decaps,
+  mlKem768DecapsFromSeed,
+} from './ml-kem-768.js'
 
 export { deriveScoped, SCOPED_LABEL_PATTERN } from './scoped.js'
 export type { ScopedKeys } from './scoped.js'
@@ -162,10 +195,13 @@ export {
   generateEpochSecret,
   deriveEpoch,
   encodeRekeyEvent,
+  encodeRekeyEvents,
   peekRekeyEvent,
   readMemberList,
   REPORT_UNKNOWN_EVERY_SECONDS,
   decodeRekeyEvent,
+  decodeRekeyShardEvent,
+  readRekeyCommit,
   HISTORY_WINDOW_SECONDS,
   MAX_HISTORY_EPOCHS,
   epochsInWindow,
@@ -195,8 +231,11 @@ export type {
   EncodeRekeyOptions,
   RekeyRecipient,
   RekeyNotice,
+  RekeyShardBody,
+  RekeyShardNotice,
   PeekRekeyOptions,
   DecodeRekeyOptions,
+  DecodeRekeyShardOptions,
   LeftEpoch,
   EpochRequestAdmissionOptions,
   EncodeEpochRequestOptions,
