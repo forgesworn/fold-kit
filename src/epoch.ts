@@ -623,6 +623,10 @@ export function decodeRekeyEvent(event: Event, opts: DecodeRekeyOptions): RekeyN
     const mine = Object.entries(body.keys).find(([to]) => hexEquals(to, device))?.[1]
     const sender = sealSender(event)
     if (typeof mine === 'string' && sender !== null) {
+      // A copy none of this device's keys opens is no copy: sealed to a
+      // seal key it has since erased, or one it never had. The rest of the
+      // rekey still says who was removed, so it is read without the secret,
+      // and the device asks for the epoch.
       try {
         const sealed = JSON.parse(openSealed(mine, sender, opts.deviceSk, opts.sealSks, opts.pqSealKeys)) as Partial<SealedSecret>
         if (sealed.v === 1 && typeof sealed.secret === 'string') {
@@ -938,6 +942,11 @@ function readEpochRequest(event: Event, opts: DecodeEpochRequestOptions): { requ
     const verdict = verifyDeviceCredential(body.credential, { roomId: opts.roomId, now: opts.now })
     if (!verdict.ok) return null
     if (!hexEquals(verdict.device, event.pubkey)) return null
+    // Admission before policy: a stranger with no room key is turned away
+    // before anything about the room's tiers is consulted. A keeper may
+    // bridge its named admins from the last desktop release: their signed
+    // participant identity is configured out of band, while an arbitrary
+    // holder of the public room id still gets no answer.
     if (typeof body.admission === 'string') {
       const expected = epochRequestAdmission({
         roomKey: opts.roomKey,

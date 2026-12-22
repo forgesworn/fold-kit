@@ -5,8 +5,12 @@ This kit is pre-1.0 (see AGENTS.md "Release Notes"); a behaviour change on
 byte-identical copy of a KithMoot function (see EXTRACTION.md) and this is
 the one place its behaviour has deliberately diverged.
 
-## Unreleased
+## 0.18.0
 
+- Post-quantum hybrid encryption (`secp256k1 + FIPS 203 ML-KEM-768`) for ordinary rooms with zero new third-party dependencies:
+  - Embedded `#![no_std]` Rust 17 KiB WASM backend (`initMlKemWasm()`) with constant-time pure TypeScript fallback (`ml-kem-768-pure.ts`).
+  - Hybrid `pq1.<b64u(ct)>.<nip44>` sealing (`sealTo`, `openSealed`), credential-bound `pqseal` SHA-256 commitments (`createDeviceCredential({ pqSeal })`, `credentialPqSeal`), split `REKEY_SHARD_KIND` (`1466`) overflow rekeys (`encodeRekeyEvents`, `decodeRekeyShardEvent`, `readRekeyCommit`), PQ epoch/member catch-up grants, and 0-RTT ephemeral PQ link admissions (`requestRoomAdmission` / `encodeInvitationRequest`).
+  - Cross-implementation conformance vectors in `vectors/pq-seal-vectors.json`.
 - Owner-approved grants may name the keeper's epoch desk (`desk: 'authority'`)
   and carry the room's earlier epochs (`passed`) on `OwnerApprovedRoomEpoch`.
   Both are optional. A grant without them is unchanged, and older readers

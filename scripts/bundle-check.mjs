@@ -44,7 +44,9 @@ const BUDGETS_KB = {
   // The owner-approved grant's keeper desk and passed epochs, with their
   // checks, add 1.5 KiB / 0.4 KiB gzip without a dependency: index measured
   // at 82.4 KiB / 24.9 KiB gzip.
-  index: { minified: 82.8, gzip: 25.2 },
+  // Verified zero-dep FIPS 203 ML-KEM-768 (17 KiB inline WASM + constant-time pure TS),
+  // pq1 hybrid sealing, and kind-1466 split rekey encoding measure 128.1 KB / 42.6 KB gzip.
+  index: { minified: 130.0, gzip: 44.0 },
   lane: { minified: 1.2, gzip: 0.7 },
   // Separate opt-in v4 codec measured at 12.8 KiB / 5.1 KiB gzip.
   // Existing index/lane budgets stay unchanged.
